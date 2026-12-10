@@ -342,7 +342,7 @@ def train(cfg: dict, register: bool = True) -> Path:
     (out / "history.json").write_text(json.dumps(hist, indent=2))
 
     # ---- final evaluation with the best checkpoint
-    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu", weights_only=False)["model"])
+    model.load_state_dict(torch.load(out / "best.pt", map_location="cpu", weights_only=True)["model"])
     log.info("tuning index baseline on train cells")
     th, th_m = tune_baseline(cfg, dc["split"]["train"], seed=cfg["seed"])
     metrics = {"name": cfg["name"], "version": version, "architecture": describe(cfg), "device": str(device),

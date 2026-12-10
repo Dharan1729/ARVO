@@ -568,7 +568,7 @@ def main() -> None:
     stats = load(in_place_ok=False)
     safe = make_url(url).render_as_string(hide_password=True)
     print(f"loaded synthetic fixtures into {safe}: {stats}")
-    print(f"run the API against it:\n  LLW_DB_URL={url} .venv/bin/uvicorn llw.api.main:app --port 8000")
+    print(f"run the API against it (password redacted):\n  LLW_DB_URL={safe} .venv/bin/uvicorn llw.api.main:app --port 8000")
 
 
 if __name__ == "__main__":

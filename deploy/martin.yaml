@@ -1,0 +1,24 @@
+# Martin vector-tile server: serves ONLY the llw_boundary_tiles view (security review 1 / QA M5).
+# auto_publish is off, so no other table (alert, field_inspection, evidence_item, review, app_user, ...) is ever
+# exposed. Martin connects as the read-only role llw_tiles (migration 006), which can SELECT this view and nothing else.
+listen_addresses: '0.0.0.0:3000'
+postgres:
+  connection_string: ${DATABASE_URL}
+  auto_publish: false
+  tables:
+    llw_boundary_tiles:
+      schema: public
+      table: llw_boundary_tiles
+      srid: 4326
+      geometry_column: geom
+      geometry_type: MULTIPOLYGON
+      id_column: boundary_id
+      properties:
+        asset_code: text
+        primary_name: text
+        kind: text
+        district_name: text
+        monitoring_state: text
+        btype: text
+        lstatus: text
+        is_governing: bool

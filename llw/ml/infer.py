@@ -68,7 +68,7 @@ class LoadedModel:
             cfg = json.loads(json.dumps(self.cfg))
             cfg["model"]["encoder_weights"] = None          # weights come from the checkpoint
             self.model = build_model(cfg)
-            ck = torch.load(self.dir / "best.pt", map_location="cpu", weights_only=False)
+            ck = torch.load(self.dir / "best.pt", map_location="cpu", weights_only=True)   # tensors + plain dicts only
             self.model.load_state_dict(ck["model"])
             self.model.to(self.device).eval()
         elif backend == "onnx":

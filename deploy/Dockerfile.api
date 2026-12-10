@@ -15,5 +15,8 @@ USER llw
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)"
 # Stateless: scale with more workers / replicas. root-path makes OpenAPI links correct behind /api.
+# X-Forwarded-For is trusted only from private-network peers (nginx in compose); nginx overwrites it with the
+# real client address, so clients cannot spoof the login throttle key or audit client_ip (security review 3).
+ENV FORWARDED_ALLOW_IPS="127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 CMD ["uvicorn", "llw.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", \
-     "--proxy-headers", "--forwarded-allow-ips", "*", "--root-path", "/api"]
+     "--proxy-headers", "--root-path", "/api"]

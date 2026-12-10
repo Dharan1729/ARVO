@@ -1,5 +1,10 @@
 # Lake & Land Watch — single-host stack (laptop or one small VM).
 # Same images scale out to Kubernetes later; no code changes required.
+#
+# Published ports bind to 127.0.0.1 by default (LLW_BIND). Only the web container (nginx) needs to be reachable,
+# and in production it sits behind Caddy/TLS on the same host. Martin (tiles) has no host port at all: it is
+# reached only through nginx's authenticated /tiles/ route. Set LLW_DB_PASSWORD, LLW_TILES_DB_PASSWORD and
+# LLW_JWT_SECRET for anything beyond a laptop; the API refuses to start in production with the dev DB password.
 services:
   db:
     image: imresamu/postgis:17-3.5          # multi-arch (arm64 + amd64) PostGIS build
@@ -7,7 +12,8 @@ services:
       POSTGRES_DB: llw
       POSTGRES_USER: llw
       POSTGRES_PASSWORD: ${LLW_DB_PASSWORD:-llw_dev_pw}
-    ports: ["${LLW_DB_PORT:-5433}:5432"]
+      LLW_TILES_DB_PASSWORD: ${LLW_TILES_DB_PASSWORD:-llw_tiles_dev_pw}   # read by 006b_tiles_role_login.sh
+    ports: ["${LLW_BIND:-127.0.0.1}:${LLW_DB_PORT:-5433}:5432"]
     volumes:
       - llw_pg:/var/lib/postgresql/data
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
@@ -17,12 +23,15 @@ services:
       retries: 20
     restart: unless-stopped
 
-  tiles:                                     # vector tiles straight from PostGIS
+  tiles:                                     # vector tiles for the boundary view only (deploy/martin.yaml)
     image: ghcr.io/maplibre/martin:latest
-    command: ["--listen-addresses", "0.0.0.0:3000"]
+    command: ["--config", "/config/martin.yaml"]
     environment:
-      DATABASE_URL: postgresql://llw:${LLW_DB_PASSWORD:-llw_dev_pw}@db:5432/llw
-    ports: ["${LLW_TILES_PORT:-3001}:3000"]
+      DATABASE_URL: postgresql://llw_tiles:${LLW_TILES_DB_PASSWORD:-llw_tiles_dev_pw}@db:5432/llw
+    volumes:
+      - ./deploy/martin.yaml:/config/martin.yaml:ro
+    # no host port: reachable only from nginx (/tiles/, login required). For local frontend development without
+    # nginx, publish it on loopback with:  LLW_TILES_PORT=3001 docker compose -f docker-compose.yml -f deploy/compose.dev-tiles.yml up -d tiles
     depends_on:
       db: { condition: service_healthy }
     restart: unless-stopped
@@ -33,7 +42,7 @@ services:
       LLW_DB_URL: postgresql+psycopg://llw:${LLW_DB_PASSWORD:-llw_dev_pw}@db:5432/llw
       LLW_JWT_SECRET: ${LLW_JWT_SECRET:-}          # REQUIRED (>= 32 chars); api refuses to start in production without it
       LLW_ENV: ${LLW_ENV:-production}
-      LLW_COOKIE_SECURE: ${LLW_COOKIE_SECURE:-false}   # true once served over HTTPS
+      LLW_COOKIE_SECURE: ${LLW_COOKIE_SECURE:-}    # empty = secure in production (HTTPS); set false only for plain-HTTP tests
       LLW_DATA_DIR: /data
     volumes:
       - ./data:/data                         # evidence chips, field photos, ARD/products (read), chip cache
@@ -43,7 +52,7 @@ services:
 
   web:                                       # nginx: dashboard static files + /api and /tiles reverse proxy
     build: { context: ., dockerfile: deploy/Dockerfile.web, args: { VITE_BASEMAP: "${LLW_BASEMAP:-osm}" } }
-    ports: ["${LLW_WEB_PORT:-8080}:80"]
+    ports: ["${LLW_BIND:-127.0.0.1}:${LLW_WEB_PORT:-8080}:80"]
     depends_on: [api, tiles]
     restart: unless-stopped
 

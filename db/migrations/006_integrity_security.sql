@@ -178,3 +178,21 @@ ALTER TABLE alert ADD COLUMN IF NOT EXISTS current_area_m2 double precision;
 UPDATE alert SET inside_m2 = coalesce((zone_areas->>'INSIDE_GOVERNING')::double precision, 0)
  WHERE inside_m2 IS NULL AND zone_areas IS NOT NULL;
 CREATE INDEX IF NOT EXISTS alert_candidate_state_idx ON alert (candidate_state);
+
+-- ---------------------------------------------------------------- 6. read-only role for the tile server (security 1)
+-- Martin connects as llw_tiles and may read the boundary view only. The role is created without LOGIN here;
+-- 006b_tiles_role_login.sh enables LOGIN with $LLW_TILES_DB_PASSWORD on a fresh container. Existing databases:
+--   docker compose exec -T db psql -U llw -d llw -c "ALTER ROLE llw_tiles LOGIN PASSWORD '<secret>'"
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'llw_tiles') THEN
+    CREATE ROLE llw_tiles NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+  END IF;
+  EXECUTE format('REVOKE ALL ON DATABASE %I FROM llw_tiles', current_database());
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO llw_tiles', current_database());
+  REVOKE ALL ON ALL TABLES IN SCHEMA public FROM llw_tiles;
+  GRANT USAGE ON SCHEMA public TO llw_tiles;
+  GRANT SELECT ON llw_boundary_tiles TO llw_tiles;
+EXCEPTION WHEN insufficient_privilege THEN
+  -- managed databases where the migration user lacks CREATEROLE: create the role out of band (deploy/README.md)
+  RAISE NOTICE 'llw_tiles role not created/granted (insufficient privilege); see deploy/README.md';
+END $$;

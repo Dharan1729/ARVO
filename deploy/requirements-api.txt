@@ -1,6 +1,6 @@
 # Lean runtime deps for the API container (no torch / ML stack). The llw package is installed with --no-deps.
 fastapi>=0.115
-uvicorn[standard]>=0.30
+uvicorn[standard]>=0.32          # CIDR ranges in FORWARDED_ALLOW_IPS
 sqlalchemy>=2.0
 psycopg[binary]>=3.1
 pydantic>=2

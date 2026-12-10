@@ -16,7 +16,7 @@ DEFAULT_DB_PASSWORD = "llw_dev_pw"   # docker-compose / llw.config development d
 
 
 class ApiSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="LLW_", env_file=REPO_ROOT / ".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="LLW_", env_file=REPO_ROOT / ".env", extra="ignore", env_ignore_empty=True)
 
     env: str = "dev"                                  # dev | production
     jwt_secret: str = ""                              # REQUIRED in production (HS256 key)

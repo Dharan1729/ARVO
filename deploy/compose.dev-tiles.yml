@@ -1,0 +1,5 @@
+# Development override: publish Martin on loopback for `npm run dev` (the Vite proxy checks the session first).
+#   docker compose -f docker-compose.yml -f deploy/compose.dev-tiles.yml up -d tiles
+services:
+  tiles:
+    ports: ["127.0.0.1:${LLW_TILES_PORT:-3001}:3000"]
