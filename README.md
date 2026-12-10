@@ -11,7 +11,7 @@ It turns free Sentinel-1/2 imagery into reviewable, auditable encroachment alert
 ![React 19](https://img.shields.io/badge/React-19-61dafb)
 ![Status: pilot prototype](https://img.shields.io/badge/status-pilot%20prototype-orange)
 
-<img src="docs/img/evidence-swipe.png" width="460" alt="Before/after swipe of a lake in Hyderabad with the detected change outlined">
+<img src="docs/img/demo.gif" width="900" alt="Opening an alert, swiping before/after true colour and land-state imagery, then returning to the alert map">
 
 </div>
 
@@ -50,7 +50,7 @@ flowchart LR
 | **Imagery** | [`llw/imagery`](llw/imagery) | STAC ingest of S2 L2A and S1 RTC onto a fixed 10 m grid. Includes SCL masking, processing-baseline harmonisation and co-registration QA. Pilot: 2,281 S2 + 1,196 S1 cell-dates, 0 failed tasks. |
 | **ML** | [`llw/ml`](llw/ml) | Per-date land-state segmentation into water, wet vegetation, vegetation, bare soil and built-up. Any `segmentation-models-pytorch` / HF SegFormer architecture can be swapped in through YAML. ONNX export has parity checks. Also includes a bitemporal change-detection zoo (FC-Siam, TinyCD, BIT). |
 | **Change engine** | [`llw/change`](llw/change) | Per-asset seasonal baselines, change tracks with a persistence state machine, a monsoon-confirmation rule for built-up/fill, zone classification (inside / buffer / adjacent), scoring and a per-cell alert budget. |
-| **API** | [`llw/api`](llw/api) | FastAPI + PostGIS. Covers 8 roles, jurisdiction scoping, a 14-state alert lifecycle, field inspections with photos, a hash-chained audit log, PDF dossiers with SHA-256 verification, and OGC API Features. |
+| **API** | [`llw/api`](llw/api) | FastAPI + PostGIS. Covers 7 roles, jurisdiction scoping, a 14-state alert lifecycle, field inspections with photos, a hash-chained audit log, PDF dossiers with SHA-256 verification, and OGC API Features. |
 | **Dashboard** | [`frontend`](frontend) | React 19 + MapLibre. Alert queue, map, before/after swipe (true colour / land-state / SWIR), time series, overview KPIs and the monthly report. |
 | **Deploy** | [`deploy`](deploy), [`docker-compose.yml`](docker-compose.yml) | Single-VM stack (PostGIS, Martin vector tiles, API, nginx) that targets a 2 vCPU / 4 GB VM. |
 
@@ -196,7 +196,9 @@ tests/          pytest suite
 
 ## Contributing
 
-Issues and PRs are welcome, especially labelled change examples, new model backbones and UI work for non-GIS users. Before changing a component interface, read [`docs/dev/CONTRACTS.md`](docs/dev/CONTRACTS.md). Run `pytest` and `npm run build` in `frontend/` before opening a PR.
+Issues and PRs are welcome, especially **labelled change examples** ([issue form](https://github.com/Dharan1729/ARVO/issues/new?template=labelled_example.yml)), new model backbones and UI work for non-GIS users. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and read [`docs/dev/CONTRACTS.md`](docs/dev/CONTRACTS.md) before changing a component interface. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). To cite ARVO, use [CITATION.cff](CITATION.cff) (GitHub's "Cite this repository").
+
+A read-only public demo that uses only synthetic data can be self-hosted from [`deploy/demo/`](deploy/demo/README.md).
 
 ## License
 
