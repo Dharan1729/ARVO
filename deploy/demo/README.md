@@ -14,7 +14,7 @@ Visitors sign in as **`demo` / `arvo-demo`** (change it with `DEMO_USER` / `DEMO
 | `Dockerfile.dockerignore` | Keeps `data/`, `research/`, `e2e/`, venvs and `node_modules` out of the build context (BuildKit) |
 | `entrypoint.sh` | On every start: PostGIS on loopback → load fixtures → lock down accounts → API → nginx |
 | `demo_users.py` | Leaves one active account, the read-only `demo` user; deactivates the development users |
-| `nginx.demo.conf`, `demo_proxy.inc` | Read-only `/api` proxy with rate limits, security headers and no vector tiles |
+| `nginx.demo.conf`, `demo_proxy.inc`, `demo-security-headers.conf` | Read-only `/api` proxy with rate limits, security headers and no vector tiles |
 | `docker-compose.demo.yml` | Runs the container on a single host (project name `arvo-demo`, port 8091) |
 
 ## What makes it safe for the public internet

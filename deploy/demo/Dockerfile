@@ -34,7 +34,7 @@ COPY config ./config
 COPY db/migrations ./db/migrations
 COPY deploy/demo/demo_users.py deploy/demo/entrypoint.sh ./deploy/demo/
 COPY deploy/demo/nginx.demo.conf /etc/nginx/templates/demo.conf
-COPY deploy/demo/demo_proxy.inc /etc/nginx/templates/demo_proxy.inc
+COPY deploy/demo/demo_proxy.inc deploy/demo/demo-security-headers.conf /etc/nginx/templates/
 COPY --from=web /src/dist /usr/share/nginx/html
 # unprivileged user for the API; /data holds only the synthetic rasters, chips and chip cache
 RUN useradd -r -u 10001 -d /app llw && mkdir -p /data && chown llw /data && chmod 755 deploy/demo/entrypoint.sh

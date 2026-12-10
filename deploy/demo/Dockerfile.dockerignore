@@ -9,6 +9,7 @@
 !deploy/demo/entrypoint.sh
 !deploy/demo/nginx.demo.conf
 !deploy/demo/demo_proxy.inc
+!deploy/demo/demo-security-headers.conf
 !frontend/**
 frontend/node_modules
 frontend/dist
