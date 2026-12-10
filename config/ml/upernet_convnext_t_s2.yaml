@@ -1,0 +1,2 @@
+name: upernet_convnext_t_s2
+model: {family: smp, arch: UPerNet, encoder: tu-convnext_tiny, encoder_weights: imagenet, kwargs: {}}

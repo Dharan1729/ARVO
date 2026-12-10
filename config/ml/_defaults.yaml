@@ -1,0 +1,71 @@
+# Defaults for every land-state segmentation experiment. Experiment files override any key.
+# CLI: python -m llw.ml.train --config unetpp_effb2_s2 --set train.epochs=5 --set model.encoder=resnet34
+name: default
+task: landstate_seg
+seed: 42
+version: null                 # null -> timestamp (YYYYMMDD-HHMMSS)
+
+model:
+  family: smp                 # smp | hf_segformer | foundation
+  arch: UnetPlusPlus          # smp: Unet, UnetPlusPlus, DeepLabV3, DeepLabV3Plus, FPN, MAnet, Linknet, PAN, PSPNet, UPerNet, Segformer, DPT
+  encoder: efficientnet-b2    # any smp encoder or timm via "tu-<name>" (e.g. tu-convnext_tiny, mit_b0..b5, resnet34)
+  encoder_weights: imagenet   # imagenet | null | other smp weight tag
+  first_conv_init: rgb_aware  # rgb_aware (B04<-R,B03<-G,B02<-B, rest<-mean RGB, scaled 3/N) | smp (cycle RGB, scaled) | random
+  kwargs: {}                  # extra constructor kwargs, e.g. {decoder_attention_type: scse}
+  # hf_segformer only:
+  hf_name: nvidia/mit-b0
+  # foundation only:
+  foundation: {name: prithvi_eo_v2_300, backbone_kwargs: {}}
+
+data:
+  sensor: s2
+  year: 2021
+  bands: [B02, B03, B04, B05, B06, B07, B08, B8A, B11, B12]
+  indices: [NDWI, MNDWI, NDVI, NDBI, BSI]   # appended as extra channels (set [] to disable)
+  classes: [W, WV, V, S, I]                 # class codes trained (config/classes.yaml); F untrained in v1
+  label_dir_suffix: s2_2021                 # data/labels/{cell}/{suffix}/{date}_label.tif
+  split:                                    # spatially blocked by cell (no leakage)
+    train: [C02, C03, C05]
+    val: [C04]
+    test: [C01]
+  chip_size: 256
+  train_stride: 128
+  eval_stride: 256
+  min_valid_frac: 0.6           # per chip
+  min_date_valid_frac: 0.3      # skip whole dates that are mostly cloud (bounds RAM cache / IO)
+  cache: true                   # cache full date rasters (uint16) in RAM; false -> windowed reads
+  min_labeled_frac: 0.05
+  norm: {method: zscore, max_pixels_per_date: 20000, clip_sigma: 6.0}
+  sampling: {balance: true, power: 0.5, max_weight: 20.0}   # chip weight ~ sum_c frac_c * (1/freq_c)^power
+  augment: {hflip: true, vflip: true, rot90: true, gain: 0.05, offset: 0.01, noise: 0.01, p_radiometric: 0.5}
+  num_workers: 0
+
+loss:
+  terms:                       # weighted sum; names: ce, dice, focal, tversky
+    - {name: ce, weight: 1.0}
+    - {name: dice, weight: 1.0}
+  class_weights: auto          # auto (inverse freq^power, normalised) | null | {W: 2.0, ...}
+  class_weight_power: 0.5
+  focal_gamma: 2.0
+  tversky: {alpha: 0.3, beta: 0.7}
+  label_smoothing: 0.0
+
+optim: {name: adamw, lr: 0.0005, weight_decay: 0.0001, encoder_lr_mult: 1.0}
+sched: {name: cosine, warmup_epochs: 1, min_lr_ratio: 0.02}   # cosine | step | none
+
+train:
+  epochs: 25
+  batch_size: 16
+  steps_per_epoch: 150        # samples drawn per epoch = steps*batch (weighted sampler, with replacement)
+  amp: false                  # bf16 autocast on MPS; off by default (fp32 is stable and fast enough)
+  grad_clip: 1.0
+  early_stop_patience: 6
+  max_minutes: 80             # hard wall-clock budget
+  device: auto                # auto | mps | cpu | cuda
+  eval_every: 1
+
+infer:
+  window: 256
+  overlap: 64
+  batch_size: 8
+  tta: false

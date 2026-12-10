@@ -1,0 +1,4 @@
+# smp-native SegFormer with MiT-b2 encoder (alternative to the HF path).
+name: smp_segformer_b2_s2
+model: {family: smp, arch: Segformer, encoder: mit_b2, encoder_weights: imagenet, kwargs: {}}
+optim: {lr: 0.0003}

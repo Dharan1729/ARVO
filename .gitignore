@@ -1,0 +1,16 @@
+.venv/
+research/outputs/raw/
+research/outputs/cache/
+data/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+node_modules/
+frontend/dist/
+runs/
+.pytest_cache/
+*.egg-info/
+*.tsbuildinfo
+e2e/test-results/
+e2e/.data/

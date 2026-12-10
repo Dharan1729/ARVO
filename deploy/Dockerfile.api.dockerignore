@@ -1,0 +1,8 @@
+# BuildKit per-Dockerfile ignore (keeps data/, venv, research out of the build context)
+**
+!pyproject.toml
+!llw/**
+!config/**
+!db/migrations/**
+!deploy/requirements-api.txt
+**/__pycache__

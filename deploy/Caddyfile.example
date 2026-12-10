@@ -1,0 +1,7 @@
+# Put Caddy in front of the web container for automatic HTTPS (Let's Encrypt).
+# docker compose: expose web on 127.0.0.1:8080 and run caddy on the host, or add a caddy service.
+llw.example.gov.in {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:8080
+  header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}

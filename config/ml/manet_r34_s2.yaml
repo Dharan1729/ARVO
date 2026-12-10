@@ -1,0 +1,2 @@
+name: manet_r34_s2
+model: {family: smp, arch: MAnet, encoder: resnet34, encoder_weights: imagenet, kwargs: {}}

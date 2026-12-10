@@ -1,0 +1,13 @@
+# Land-state taxonomy (docs/05 §5.1). Single source of truth for model, change engine, API and UI.
+# id 0 is never predicted: it marks pixels excluded from training/eval (cloud, shadow, nodata, unlabeled).
+ignore_index: 0
+classes:
+  - {id: 1, code: W,  name: open_water,             color: "#1f78b4"}
+  - {id: 2, code: WV, name: aquatic_wet_vegetation, color: "#33a02c"}
+  - {id: 3, code: V,  name: terrestrial_vegetation, color: "#b2df8a"}
+  - {id: 4, code: S,  name: bare_soil_dry_bed,      color: "#d9b38c"}
+  - {id: 5, code: F,  name: earth_fill_disturbed,   color: "#ff7f00"}
+  - {id: 6, code: I,  name: built_impervious,       color: "#e31a1c"}
+# v1 trains only classes with label sources (W, WV, V, S, I). F has no free label source;
+# it is produced by the change engine as a transition and becomes a learned class once hand labels exist.
+trained_v1: [W, WV, V, S, I]

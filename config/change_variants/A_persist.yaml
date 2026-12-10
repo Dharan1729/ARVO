@@ -1,0 +1,129 @@
+mode: index
+collections:
+  s2: null
+  s1: null
+geometry:
+  boundary_uncertainty_px: 1
+  use_positional_accuracy: true
+  outer_ring_m: 100
+  default_buffer_m: 30
+  monitoring_states:
+  - MONITORED
+cache:
+  index_scale: 100
+  read_threads: 4
+landstate:
+  water_mndwi_min: 0.0
+  water_ndvi_max: 0.2
+  water_scl_mndwi_min: -0.15
+  veg_ndvi_min: 0.35
+  wv_hist_water_freq_min: 0.3
+  wv_mndwi_min: -0.3
+  built_ndvi_max: 0.25
+  built_ndbi_min: -0.1
+  built_bsi_max: 0.08
+  built_mndwi_max: -0.05
+  margin_scale: 0.1
+  fill_ndvi_max: 0.15
+  fill_bsi_min: 0.05
+  fill_swir1_min: 0.28
+  fill_mndwi_max: -0.25
+  ml_min_prob: 0.4
+  ml_fallback_to_index: true
+  s1_vv_default_db: -18.0
+  s1_vv_min_db: -24.0
+  s1_vv_max_db: -14.0
+  s1_otsu_min_px: 50
+  s1_otsu_min_separability: 0.75
+  s1_otsu_min_sep_db: 6.0
+  s1_wv_vh_min_db: -18.0
+baseline:
+  ref_start: '2019-01-01'
+  ref_end: '2022-12-31'
+  min_ref_s2_obs: 30
+  fallback_years: 3
+  min_month_obs: 2
+  wet_freq_min: 0.5
+  max_extent_freq_min: 0.3
+  edge_band_px: 1
+trajectory:
+  enabled: true
+  indices:
+  - MNDWI
+  - NDVI
+  - NDBI
+  harmonics: 2
+  trend: false
+  min_obs: 12
+  k_consecutive: 3
+  n_rmse: 3.0
+  rmse_floor: 0.05
+  ridge: 0.001
+  chunk_px: 40000
+  confidence_boost: 0.25
+detect:
+  monitor_start: null
+  types:
+  - FILL
+  - BUILT
+  - AGRI_INGRESS
+  - WATER_LOSS
+  built_ref_freq_max: 0.2
+  fill_ref_bright_freq_max: 0.2
+  month_majority: 0.5
+  edge_min_support: 2
+  close_px: 1
+  connectivity: 8
+  mmu_px: 5
+  obs_valid_share_min: 0.5
+  support_share_min: 0.5
+  contradict_share_max: 0.2
+  drought_dry_share: 0.8
+  refill_wet_share: 0.5
+  wet_months:
+  - 7
+  - 8
+  - 9
+  - 10
+persistence:
+  k_obs: 3
+  d_days: 30
+  revert_k_new: 1
+  revert_k_persistent: 2
+  new_expiry_days: 120
+  reactivate_days: 90
+  match_iou: 0.3
+  match_containment: 0.5
+  require_confirmed:
+  - WATER_LOSS
+  require_wet_season_support:
+  - AGRI_INGRESS
+scoring:
+  zone_weight:
+    INSIDE_GOVERNING: 1.0
+    BOUNDARY_UNCERTAIN: 0.7
+    INSIDE_BUFFER: 0.8
+    ADJACENT_OUTER: 0.4
+    OUTSIDE: 0.0
+  type_weight:
+    BUILT: 1.0
+    FILL: 0.9
+    AGRI_INGRESS: 0.6
+    WATER_LOSS: 0.5
+  min_zone_area_m2: 200
+  area_saturation_m2: 10000
+  modifier_floor: 0.6
+  priority_levels: 5
+  severity_high: 0.6
+  severity_medium: 0.35
+  provisional_min_severity: 0.75
+alerts:
+  budget_per_cell_month: 25
+  min_confidence: 0.3
+evidence:
+  margin_m: 150
+  chip_px: 384
+  before_month_window: 1
+  timeseries_months: 36
+run:
+  max_workers: 3

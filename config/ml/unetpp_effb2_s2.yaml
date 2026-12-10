@@ -1,0 +1,4 @@
+# DEFAULT model: UNet++ (Zhou et al. 2018) + EfficientNet-B2 encoder (ImageNet), 10 S2 bands + 5 indices.
+name: unetpp_effb2_s2
+model: {family: smp, arch: UnetPlusPlus, encoder: efficientnet-b2, encoder_weights: imagenet,
+        kwargs: {decoder_attention_type: scse}}

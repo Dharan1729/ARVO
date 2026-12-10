@@ -1,0 +1,15 @@
+tis_25_geotagged_wb: downloaded 45561 / server count 45561 -> OK
+tis_28_wb_soi_sat_revenue: downloaded 37892 / server count 37892 -> OK
+tis_29_wb_status: downloaded 37892 / server count 37892 -> OK
+skip tis_30_wb_disappeared (exists)
+tis_31_wb_sat_2022: downloaded 32138 / server count 32138 -> OK
+tis_32_soi_wb: downloaded 28775 / server count 28775 -> OK
+tis_34_wb_tank: downloaded 38079 / server count 38079 -> OK
+tis_35_reservoirs: downloaded 80 / server count 80 -> OK
+tis_05_district: downloaded 33 / server count 33 -> OK
+tis_08_mandal: downloaded 632 / server count 632 -> OK
+tis_10_village: downloaded 10926 / server count 10926 -> OK
+skip tis_27_hmda_orr_ghmc (exists)
+tisq_05_ts_wb_final2: downloaded 37778 / server count 37778 -> OK
+base_14_lakes_ponds_tanks: downloaded 36580 / server count 36580 -> OK
+base_16_reservoirs: downloaded 57 / server count 57 -> OK

@@ -1,0 +1,3 @@
+# Comparison: DeepLabV3+ (Chen et al. 2018) + ResNet-34. Only the model block changes.
+name: deeplabv3p_r34_s2
+model: {family: smp, arch: DeepLabV3Plus, encoder: resnet34, encoder_weights: imagenet, kwargs: {}}

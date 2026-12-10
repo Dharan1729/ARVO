@@ -1,0 +1,34 @@
+# Weak-label pipeline (llw/ml/labels.py). ESA WorldCover 2021 v200 -> land-state ids, then
+# spectral-consistency cleaning against the 2021 S2 ARD. All thresholds are tweakable here.
+worldcover:
+  url_template: "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{tile}_Map.tif"
+  year: 2021
+  # WorldCover code -> land-state class code (anything not listed -> ignore 0)
+  mapping: {80: W, 90: WV, 10: V, 20: V, 30: V, 40: V, 60: S, 50: I}
+  # 70 snow/ice, 95 mangroves, 100 moss/lichen -> ignore (absent / irrelevant in Telangana)
+
+clean:
+  year: 2021
+  water_index: MNDWI          # per-date water test: index > water_thr
+  water_thr: 0.0
+  min_clear_obs: 4            # static rules need >= this many clear observations, else pixel -> ignore
+  # --- static (annual) rules, written into worldcover2021.tif ---
+  w_min_water_freq: 0.30      # R1: W kept only where water in >= 30% of clear 2021 obs, else ignore
+  nonw_max_water_freq: 0.50   # R2: V/S/I/WV persistently water (>= 50% clear obs) -> ignore (WV allowed below)
+  wv_max_water_freq: 0.80     # R2b: WV that is open water >= 80% of the time -> ignore (label/state ambiguous)
+  boundary_ignore_px: 0       # optional erosion: ignore N px around W/non-W boundaries (mixed pixels)
+  # --- per-date rules, written into s2_{year}/{date}_label.tif ---
+  w_dry_on_date: ignore       # R3: W pixel not water on this date -> ignore (dry bed / weeds; state unknown)
+  strong_water_thr: 0.20      # R4: non-W pixel with MNDWI > this on date -> ignore (flooded field, wet season)
+  crop_bare_ndvi: 0.20        # R5: WC cropland/grass (40/30) with NDVI < this and BSI > bsi_thr -> S on that date
+  crop_bare_bsi: 0.0
+  woody_low_ndvi: ignore      # R6: WC tree/shrub (10/20) with NDVI < crop_bare_ndvi -> ignore
+  bare_green_ndvi: 0.40       # R7: WC bare (60) with NDVI > this -> V on that date? we only ignore (conservative)
+  wv_open_water: ignore       # R8: WV with MNDWI > strong_water_thr and NDVI < 0.1 -> ignore
+  # R9: WorldCover has ~0 herbaceous-wetland (90) pixels in the pilot cells, so WV gets a spectral
+  # pseudo-label: a pixel that is open water in >= min_water_freq of clear 2021 obs but vegetated on
+  # this date with wet-canopy SWIR (MNDWI >= mndwi_min) is labelled WV for that date. Heuristic, unvalidated.
+  wv_pseudo: {enabled: true, min_water_freq: 0.60, ndvi_min: 0.30, mndwi_min: -0.30}
+  # R10: pixel persistently water (>= min_water_freq) AND water on this date, but WorldCover said land -> W.
+  # (both annual and per-date evidence agree; adds small tanks WorldCover mapped as cropland)
+  w_persistent: {enabled: true, min_water_freq: 0.60}

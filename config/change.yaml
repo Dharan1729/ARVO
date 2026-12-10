@@ -1,0 +1,127 @@
+# Change-detection engine configuration (llw/change). Every threshold here is a HEURISTIC default chosen
+# from first principles / literature, to be CALIBRATED in the pilot (docs/05 §5.9 Exp-1/Exp-3, docs/08).
+# The engine hashes this whole document into `engine_key` = "{mode}-{sha8}", so any change here yields a
+# new, separately-versioned set of candidates (see llw/change/README.md "Idempotency & versioning").
+
+mode: ml                         # default land-state source: index | ml   (CLI --mode overrides)
+
+collections:                     # collection names written to observation/cell_observation (imagery owns them)
+  s2: null                       # null -> llw.config.settings().stac_s2_collection
+  s1: null                       # null -> settings().stac_s1_collection
+
+geometry:
+  boundary_uncertainty_px: 1     # ± pixels around the governing edge flagged BOUNDARY_UNCERTAIN (docs/05 §5.6 Q5)
+  use_positional_accuracy: true  # widen band to ceil(asset_boundary.positional_accuracy_m / 10 m) when larger
+  outer_ring_m: 100              # ADJACENT_OUTER = 0–100 m beyond the buffer (FR-C4)
+  default_buffer_m: 30           # used only when the registry has no BUFFER_NOTIFIED/BUFFER_DERIVED boundary
+  monitoring_states: [MONITORED] # assets processed; CLI --include-draft adds DRAFT (pilot before registry sign-off)
+
+cache:
+  index_scale: 100               # indices stored as int8 = round(index*100) (precision 0.01, plenty for thresholds)
+  read_threads: 4                # parallel GeoTIFF reads per cell (GDAL releases the GIL)
+
+landstate:
+  # ----- index rules (mode=index). Order: invalid → W → V/WV → I → S. Ref: Xu 2006 (MNDWI), Zha 2003 (NDBI)
+  water_mndwi_min: 0.0           # open water: MNDWI > 0 (Xu 2006 canonical threshold) ...
+  water_ndvi_max: 0.20           # ... and not vegetated (excludes wet crops with positive MNDWI)
+  water_scl_mndwi_min: -0.15     # SCL=6 (water) accepted down to this MNDWI (turbid/shallow water)
+  veg_ndvi_min: 0.35             # vegetation (moderate-dense canopy; sparse dry scrub stays S)
+  wv_hist_water_freq_min: 0.30   # V pixel becomes WV (aquatic veg) if historically water >= 30 % of reference obs ...
+  wv_mndwi_min: -0.30            # ... and still moist (dry-bed crops typically MNDWI < -0.35)
+  built_ndvi_max: 0.25           # impervious: low NDVI ...
+  built_ndbi_min: -0.10          # ... NDBI not strongly negative ...
+  built_bsi_max: 0.08            # ... and LOW bare-soil index (bare soil/fill has BSI >~0.1). Weak separator → ML preferred.
+  built_mndwi_max: -0.05
+  margin_scale: 0.10             # index-mode confidence = 0.5 + 0.5*tanh(margin/scale)
+  # ----- "bright/dry" (earth fill / disturbed ground) spectral signature — the F-transition rule
+  fill_ndvi_max: 0.15
+  fill_bsi_min: 0.05
+  fill_swir1_min: 0.28           # B11 reflectance; fresh murram/debris brighter than natural dark tank-bed soil
+  fill_mndwi_max: -0.25
+  # ----- ML mode
+  ml_min_prob: 0.55              # argmax with max-prob below this -> unknown (0). Sweep 2026-11-07: 0.40 -> 0.55
+  ml_fallback_to_index: true     # dates without an ML product use the index rules (counted in run stats)
+  # ----- Sentinel-1 water (decision-level fusion: S1 only answers water / not-water)
+  s1_vv_default_db: -18.0        # fallback VV threshold (calm water ~ -20..-25 dB, land > -15 dB)
+  s1_vv_min_db: -24.0            # Otsu threshold clamped to [min,max]
+  s1_vv_max_db: -14.0
+  s1_otsu_min_px: 50             # minimum valid pixels in an asset AOI to fit Otsu
+  s1_otsu_min_separability: 0.75 # Otsu eta = between-class/total variance (a single Gaussian gives ~0.64) ...
+  s1_otsu_min_sep_db: 6.0        # ... and class means >= 6 dB apart; else not bimodal -> default threshold
+  s1_wv_vh_min_db: -18.0         # S1 not-water but VH > -18 dB over historically wet pixel -> aquatic-veg hint (not dry)
+
+baseline:
+  ref_start: "2019-01-01"
+  ref_end: "2022-12-31"
+  min_ref_s2_obs: 30             # if the reference window has fewer S2 dates -> use the earliest `fallback_years`
+  fallback_years: 3
+  min_month_obs: 2               # per-pixel valid observations needed in a calendar month; else pool m±1
+  wet_freq_min: 0.50             # "historically wet this month" (W or WV in >= 50 % of that month's obs)
+  max_extent_freq_min: 0.30      # max-extent mask: wet in >= 30 % of obs in at least one month
+  edge_band_px: 1                # shoreline-edge suppression band around the max-extent edge (docs/05 §5.2)
+
+trajectory:                      # CCDC-lite harmonic model on clear S2 obs (Zhu & Woodcock 2014), corroboration only
+  enabled: true
+  indices: [MNDWI, NDVI, NDBI]
+  harmonics: 2                   # annual + semi-annual
+  trend: false                   # 3-4 yr reference: a trend term extrapolates badly -> off by default
+  min_obs: 12                    # pixels with fewer clear reference obs are not modelled
+  k_consecutive: 3               # break when k consecutive residuals ...
+  n_rmse: 3.0                    # ... exceed n x RMSE with the same sign
+  rmse_floor: 0.05               # avoids hair-trigger breaks on very stable pixels (permanent water)
+  ridge: 1.0e-3
+  chunk_px: 40000
+  confidence_boost: 0.25         # conf *= 1 + boost * (share of candidate pixels with a confirmed break)
+
+detect:
+  monitor_start: null            # null -> day after reference end
+  types: [FILL, BUILT, AGRI_INGRESS, WATER_LOSS]
+  built_ref_freq_max: 0.10       # pixel counts as "new built" only if built in < 10 % of reference obs (sweep: 0.20 -> 0.10)
+  fill_ref_bright_freq_max: 0.20 # bright/dry signature must be rare for this calendar month historically (not seasonal)
+  month_majority: 0.60           # pixel flagged for the month if flagged in >= 60 % of its valid obs that month (sweep: 0.50 -> 0.60)
+  edge_min_support: 2            # shoreline-band pixels need >= 2 supporting obs in the month
+  close_px: 1                    # binary closing radius (connectivity only; area counts original pixels)
+  connectivity: 8
+  mmu_px: 5                      # minimum mapping unit: 5 px = 500 m² (docs/04 §4.9 step 6)
+  obs_valid_share_min: 0.50      # a date counts for a candidate only if >= 50 % of its pixels are valid
+  support_share_min: 0.50        # ... and supports if >= 50 % of valid pixels are flagged
+  contradict_share_max: 0.20     # ... and contradicts (reverted) if <= 20 % are flagged
+  drought_dry_share: 0.80        # WATER_LOSS ignored (SEASONAL) when >= 80 % of an asset's expected-wet area is dry
+  refill_wet_share: 0.50         # asset "refilled" in a month if >= 50 % of its expected-wet pixels are wet
+  wet_months: [7, 8, 9, 10]      # wet-season window for "confirmed-persistent" (survives monsoon refill)
+
+persistence:
+  k_obs: 3                       # NEW -> PERSISTENT after >= k supporting obs (sweep: 2 -> 3)...
+  d_days: 30                     # ... spanning >= d days (FR-C6; sweep: 10 -> 30)
+  revert_k_new: 1                # NEW reverts to TRANSIENT after 1 contradicting obs with no later support
+  revert_k_persistent: 2         # PERSISTENT/ALERTED need 2 consecutive contradictions
+  new_expiry_days: 120           # NEW candidate with no further support for 120 days -> TRANSIENT (stale)
+  reactivate_days: 90            # a TRANSIENT track re-seen within 90 days is reactivated, not duplicated
+  match_iou: 0.30                # track matching across months (FR-C8): IoU > 0.3 ...
+  match_containment: 0.50        # ... or >= 50 % of the smaller footprint inside the larger (growing change)
+  require_confirmed: [WATER_LOSS, BUILT, FILL]  # must survive a monsoon (dry-season soil mimics built-up; see docs/dev/change-calibration-2026-11.md)
+  require_wet_season_support: [AGRI_INGRESS]  # types alerted only with a supporting obs in an expected-wet month
+
+scoring:                         # HEURISTICS, to be calibrated in pilot (docs/03 §10 "initial heuristic")
+  zone_weight: {INSIDE_GOVERNING: 1.0, BOUNDARY_UNCERTAIN: 0.7, INSIDE_BUFFER: 0.8, ADJACENT_OUTER: 0.4, OUTSIDE: 0.0}
+  type_weight: {BUILT: 1.0, FILL: 0.9, AGRI_INGRESS: 0.6, WATER_LOSS: 0.5}
+  min_zone_area_m2: 200          # a zone "counts" for a polygon if it holds >= 200 m² of it
+  area_saturation_m2: 10000      # area factor = log(area/mmu)/log(sat/mmu), clipped 0..1
+  modifier_floor: 0.6            # severity = zone_w*type_w*(floor + (1-floor)*(0.5*area + 0.3*priority + 0.2*persistence))
+  priority_levels: 5             # asset.priority 1 (highest) .. 5
+  severity_high: 0.60
+  severity_medium: 0.35
+  provisional_min_severity: 0.75 # single-observation candidates above this (inside governing, BUILT/FILL) -> provisional alert
+
+alerts:
+  budget_per_cell_month: 25      # FR-C10 top-N new alerts per cell per month (ranked by severity x confidence)
+  min_confidence: 0.30
+
+evidence:
+  margin_m: 150
+  chip_px: 384
+  before_month_window: 1         # "before" chip: reference-period obs within ±1 calendar month of the "after" date
+  timeseries_months: 36
+
+run:
+  max_workers: 3                 # cells processed in parallel (memory: ~1–2 GB per cell)

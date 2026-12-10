@@ -1,0 +1,2 @@
+name: fpn_effb0_s2
+model: {family: smp, arch: FPN, encoder: efficientnet-b0, encoder_weights: imagenet, kwargs: {}}

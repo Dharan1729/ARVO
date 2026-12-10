@@ -1,0 +1,3 @@
+name: unetpp_r34_s2
+base: unetpp_effb2_s2.yaml
+model: {encoder: resnet34}

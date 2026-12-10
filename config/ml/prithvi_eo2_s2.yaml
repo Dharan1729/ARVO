@@ -1,0 +1,5 @@
+# Extension point: geospatial foundation model (Prithvi-EO-2.0 via TerraTorch). Requires `pip install terratorch`;
+# raises NotImplementedError with instructions otherwise. Prithvi expects HLS bands B02,B03,B04,B8A,B11,B12.
+name: prithvi_eo2_s2
+model: {family: foundation, foundation: {name: prithvi_eo_v2_300, backbone_kwargs: {}}}
+data: {bands: [B02, B03, B04, B8A, B11, B12], indices: []}

@@ -1,0 +1,21 @@
+{
+  "type": "FeatureCollection",
+  "name": "pilot_processing_cells",
+  "features": [
+    {"type": "Feature", "properties": {"cell_id": "C01", "name": "urban_hyd_west", "stratum": "urban",
+      "note": "GHMC west (Gachibowli/Madhapur); HYDRAA activity; 80 TGRAC L29 waterbodies"},
+     "geometry": {"type": "Polygon", "coordinates": [[[78.33,17.40],[78.42,17.40],[78.42,17.48],[78.33,17.48],[78.33,17.40]]]}},
+    {"type": "Feature", "properties": {"cell_id": "C02", "name": "periurban_ameenpur", "stratum": "periurban",
+      "note": "Ameenpur/Patancheru; NGT OA 156/2016; 93 waterbodies"},
+     "geometry": {"type": "Polygon", "coordinates": [[[78.27,17.48],[78.36,17.48],[78.36,17.56],[78.27,17.56],[78.27,17.48]]]}},
+    {"type": "Feature", "properties": {"cell_id": "C03", "name": "periurban_medchal", "stratum": "periurban",
+      "note": "Medchal/Shamirpet ORR corridor; 88 waterbodies"},
+     "geometry": {"type": "Polygon", "coordinates": [[[78.50,17.53],[78.60,17.53],[78.60,17.62],[78.50,17.62],[78.50,17.53]]]}},
+    {"type": "Feature", "properties": {"cell_id": "C04", "name": "rural_mahabubnagar", "stratum": "rural",
+      "note": "Rural tank landscape; 70 waterbodies"},
+     "geometry": {"type": "Polygon", "coordinates": [[[77.93,16.70],[78.03,16.70],[78.03,16.80],[77.93,16.80],[77.93,16.70]]]}},
+    {"type": "Feature", "properties": {"cell_id": "C05", "name": "rural_siddipet", "stratum": "rural",
+      "note": "Rural tank cascade; agricultural encroachment present; 70 waterbodies"},
+     "geometry": {"type": "Polygon", "coordinates": [[[78.80,18.05],[78.90,18.05],[78.90,18.15],[78.80,18.15],[78.80,18.05]]]}}
+  ]
+}

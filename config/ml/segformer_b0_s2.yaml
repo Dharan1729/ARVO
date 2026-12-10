@@ -1,0 +1,4 @@
+# HuggingFace SegFormer-B0 (Xie et al. 2021), ImageNet-1k MiT-b0 weights, first patch-embed adapted to N bands.
+name: segformer_b0_s2
+model: {family: hf_segformer, hf_name: nvidia/mit-b0, first_conv_init: rgb_aware}
+optim: {lr: 0.0003}
