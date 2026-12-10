@@ -244,7 +244,7 @@ change still yields a new key and leaves earlier candidates intact for compariso
 | version | date | key (config/change.yaml, ml) | change |
 |---|---|---|---|
 | 1 | 2026-11 | `ml-438b51b1` | calibration sweep (docs/dev/change-calibration-2026-11.md) |
-| 2 | 2026-12 | `ml-2e33a6be` | zone by largest area share; severity and ranking on the zone-weighted (inside) area; `inside_m2` / `current_area_m2`; one alert per track (no re-link of untouched alerts, `first_seen` only moves earlier); resolved alerts frozen; reverted alerts get a REVERTED summary; a provisional alert stays provisional if its track reverts before confirmation, and `was_provisional` records that it was raised provisionally. Tracking, land state and persistence are unchanged, so alert codes did not change between v2 replays. |
+| 2 | 2026-12 | `ml-2e33a6be` | zone by largest area share; severity and ranking on the zone-weighted (inside) area; `inside_m2` / `current_area_m2`; one alert per track (no re-link of untouched alerts, `first_seen` only moves earlier); resolved alerts frozen; reverted alerts get a REVERTED summary; a provisional alert stays provisional if its track reverts before confirmation, and `was_provisional` records that it was raised provisionally. Tracking, land state and persistence are unchanged: re-running the pilot replay under v2 (2026-12-10) reproduced all 1,344 alert codes with identical track, area, zone, severity, candidate state, first_seen and status (only `alert_id`, `engine_key` and the provisional flags changed). |
 
 ## Idempotency and versioning
 
