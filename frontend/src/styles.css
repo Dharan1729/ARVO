@@ -17,6 +17,11 @@ h1 { font-size: 1.4rem; margin: .2rem 0 .6rem; } h2 { font-size: 1.1rem; margin:
 .warn-text { color: var(--warn); font-weight: 600; }
 .tag { display: inline-block; padding: 0 .4rem; border-radius: 999px; background: #eceff1; font-size: .75rem; margin-left: .3rem; }
 .tag.warn { background: #fff3e0; color: #8a4b00; }
+.tag.reverted { background: #ede7f6; color: #4527a0; border: 1px dashed #7e57c2; font-weight: 600; }
+.reverted-box { background: #ede7f6; color: #311b92; border-left: 4px solid #7e57c2; border-radius: 6px; padding: .45rem .6rem; font-size: .78rem; margin: .5rem 0; }
+.alert-list li.is-reverted .ai-title, .alert-list li.is-reverted .ai-sub { opacity: .7; }
+.sev-chip.reverted { opacity: .45; outline: 2px dashed #7e57c2; outline-offset: -2px; }
+.lg-sev i.faded { background: #9e9e9e; opacity: .45; border: 1px solid #616161; }
 .scroll-x { overflow-x: auto; }
 label { display: flex; flex-direction: column; gap: 2px; font-size: .78rem; color: var(--text-2); }
 label.inline { flex-direction: row; align-items: center; gap: .35rem; }
@@ -159,9 +164,12 @@ button.kpi:not(:disabled) { cursor: pointer; } button.kpi:not(:disabled):hover {
 .prov-card { border: 1px solid var(--line); border-radius: 6px; padding: .2rem .4rem; } .prov-card.gov { border-color: #0d47a1; box-shadow: inset 3px 0 0 #0d47a1; }
 .verify { margin-bottom: .8rem; } .verify.ok { border-color: #81c784; background: #f1f8f1; } .verify.bad { border-color: #e57373; background: #fdecea; }
 
+/* M6: below desktop width the evidence panel opens as a full-height sheet over the queue/map instead of being
+   pushed below them (it used to start ~13,850 px down on a phone). Its close button returns to the queue. */
 @media (max-width: 1100px) {
-  .workspace.with-panel { grid-template-columns: 300px 1fr; grid-template-rows: auto minmax(320px, 45vh) auto; grid-template-areas: "filters filters" "queue map" "panel panel"; }
-  .panel { border-left: 0; border-top: 1px solid var(--line); }
+  .workspace.with-panel { grid-template-columns: 300px 1fr; grid-template-areas: "filters filters" "queue map"; }
+  .workspace.with-panel .panel { position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; width: min(640px, 100vw);
+    border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, .18); }
   .asset-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {

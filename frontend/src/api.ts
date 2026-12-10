@@ -12,15 +12,16 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, isForm = false): Promise<T> {
-  const headers: Record<string, string> = {}
+async function request<T>(method: string, path: string, body?: unknown, isForm = false, signal?: AbortSignal,
+  extraHeaders?: Record<string, string>): Promise<T> {
+  const headers: Record<string, string> = { ...(extraHeaders ?? {}) }
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
   const res = await fetch(API_BASE + path, {
-    method, headers, credentials: 'same-origin',
+    method, headers, credentials: 'same-origin', signal,
     body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
   })
-  if (res.status === 401 && path !== '/auth/login') { logoutLocal(); onUnauthorized() }
+  if (res.status === 401 && path !== '/auth/login' && path !== '/auth/session') { logoutLocal(); onUnauthorized() }
   if (!res.ok) {
     let msg = res.statusText
     try {
@@ -33,12 +34,18 @@ async function request<T>(method: string, path: string, body?: unknown, isForm =
   return (ct.includes('json') ? res.json() : res.text()) as Promise<T>
 }
 
+type Params = Record<string, string | number | boolean | undefined | null>
+export const qs = (params?: Params) => params ? new URLSearchParams(
+  Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]),
+).toString() : ''
+
+export const isAbort = (e: unknown) => (e as { name?: string })?.name === 'AbortError'
+
 export const api = {
-  get: <T>(path: string, params?: Record<string, string | number | boolean | undefined | null>) => {
-    const qs = params ? new URLSearchParams(
-      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]),
-    ).toString() : ''
-    return request<T>('GET', path + (qs ? `?${qs}` : ''))
+  /** GET; pass an AbortSignal so a newer request can cancel an older one (latest request wins). */
+  get: <T>(path: string, params?: Params, signal?: AbortSignal) => {
+    const q = qs(params)
+    return request<T>('GET', path + (q ? `?${q}` : ''), undefined, false, signal)
   },
   post: <T>(path: string, body: unknown) => request<T>('POST', path, body),
   postForm: <T>(path: string, form: FormData) => request<T>('POST', path, form, true),
@@ -49,6 +56,18 @@ export async function login(username: string, password: string) {
   token = r.access_token
   sessionStorage.setItem(TOKEN_KEY, token)
   return r.user
+}
+
+/** New tab / bookmark: no bearer token in this tab's sessionStorage yet. Exchange the HttpOnly session cookie for a
+ *  fresh token (GET /auth/session, custom header ⇒ CORS preflight for any other origin). Returns null if signed out. */
+export async function bootstrapSession(): Promise<User | null> {
+  try {
+    const r = await request<{ access_token: string; user: User }>('GET', '/auth/session', undefined, false, undefined,
+      { 'X-LLW-Session': '1' })
+    token = r.access_token
+    sessionStorage.setItem(TOKEN_KEY, token)
+    return r.user
+  } catch { return null }
 }
 
 function logoutLocal() { token = null; sessionStorage.removeItem(TOKEN_KEY) }
@@ -84,6 +103,7 @@ export interface AlertRow {
   monitoring_month: string; first_seen: string | null; provisional: boolean; assignee: string | null
   age_days: number; asset_code: string; asset_name: string | null; district: string | null; mandal: string | null
   lon: number; lat: number; due_at: string | null
+  candidate_state: string | null; reverted: boolean; inside_m2: number | null
 }
 export interface Page<T> { total: number; limit: number; offset: number; items: T[] }
 export interface Boundary {
@@ -104,6 +124,7 @@ export interface AlertPackage {
   alert_code: string; status: string; severity_label: string | null; severity: number | null; confidence: number | null
   change_type: string | null; zone: string | null; area_m2: number | null; monitoring_month: string
   first_seen: string | null; provisional: boolean; summary: string | null; reverted?: boolean; confirmed?: boolean | null; assignee: string | null; due_at: string | null
+  candidate_state?: string | null; inside_m2?: number | null; current_area_m2?: number | null
   created_at: string; merged_into: string | null; geometry: GeoJSON.Geometry; centroid: { lon: number; lat: number }
   zone_areas: Record<string, number> | null
   zone_areas_computed: Record<string, number | null>
@@ -113,7 +134,8 @@ export interface AlertPackage {
   candidates: Record<string, unknown>[]; evidence: Evidence[]; transitions: Transition[]
   reviews: { review_id: string; reviewer: string; stage: string; is_real_change: boolean | null; decision: string | null; comment: string | null; at: string }[]
   inspections: { inspection_id: string; inspector: string; visited_at: string; finding: string | null; notes: string | null; lon: number; lat: number; photos: Evidence[] }[]
-  provenance: { runs: Record<string, string | null>[] }
+  provenance: { runs: Record<string, string | null>[]; engine_key?: string | null; track_key?: string | null
+    models?: { model_version_id: string; name: string; task: string; architecture: string | null; artifact_sha256: string | null; approved_by: string | null; n_products: number; first_product: string | null; last_product: string | null }[] }
   allowed_transitions: { to: string; requires_reason: boolean; label: string }[]
   disclaimer: string
 }

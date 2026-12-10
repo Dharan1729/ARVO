@@ -16,13 +16,15 @@ export default function TransitionDialog({ codes, toStatus, requiresReason, labe
   const [assignee, setAssignee] = useState('')
   const [due, setDue] = useState('')
   const [mergedInto, setMergedInto] = useState('')
-  const [inspectors, setInspectors] = useState<{ username: string; name: string | null }[]>([])
+  const [inspectors, setInspectors] = useState<{ username: string; name: string | null; roles?: string[] }[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!lifecycleCache) api.get<Lifecycle>('/alerts/lifecycle').then((l) => { lifecycleCache = l; setReasons(l.dismiss_reasons) })
-    if (toStatus === 'ASSIGNED_FIELD') api.get<{ username: string; name: string | null }[]>('/users', { role: 'FIELD_INSPECTOR' }).then(setInspectors)
-  }, [toStatus])
+    // only users with a field role whose jurisdiction covers the alert (single) or overlaps the caller's (bulk)
+    if (toStatus === 'ASSIGNED_FIELD') api.get<{ username: string; name: string | null; roles: string[] }[]>('/users', { alert: codes.length === 1 ? codes[0] : undefined })
+      .then(setInspectors).catch((e) => setErr(`Could not load assignable users: ${e.message}`))
+  }, [toStatus]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k)
@@ -35,7 +37,8 @@ export default function TransitionDialog({ codes, toStatus, requiresReason, labe
     setBusy(true)
     const body = {
       to_status: toStatus, reason_code: reason || undefined, comment: comment || undefined,
-      assignee: assignee || undefined, due_at: due ? new Date(due).toISOString() : undefined,
+      // due at the END of the chosen local day (new Date('YYYY-MM-DD') is UTC midnight: overdue at 05:30 IST)
+      assignee: assignee || undefined, due_at: due ? new Date(`${due}T23:59:59`).toISOString() : undefined,
       merged_into: mergedInto || undefined,
     }
     try {
@@ -66,7 +69,7 @@ export default function TransitionDialog({ codes, toStatus, requiresReason, labe
         {toStatus === 'ASSIGNED_FIELD' && (<>
           <label>Field inspector<select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
             <option value="">(unassigned)</option>
-            {inspectors.map((u) => <option key={u.username} value={u.username}>{u.name ?? u.username} ({u.username})</option>)}
+            {inspectors.map((u) => <option key={u.username} value={u.username}>{u.name ?? u.username} ({u.username}{u.roles?.includes('FIELD_INSPECTOR') ? '' : ', officer'})</option>)}
           </select></label>
           <label>Due by (SLA)<input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
         </>)}

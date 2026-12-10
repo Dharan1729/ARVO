@@ -111,3 +111,26 @@ def districts(user: Principal = Depends(current_user)):
                            array_remove(array_agg(DISTINCT a.mandal_name), NULL) AS mandals
                     FROM asset a WHERE a.valid_to IS NULL AND {sc} AND coalesce(a.district_code, a.district_name) IS NOT NULL
                     GROUP BY 1, 2 ORDER BY 2""", p)
+
+
+@router.get("/stats/months", summary="Months that hold data (alert monitoring months, observation range) for filters")
+def months(user: Principal = Depends(current_user)):
+    """Month dropdowns follow the data (QA M3), not the calendar: alert months within the user's scope, and the
+    observation range for reports (which also cover months without alerts)."""
+    asc, ap = alert_scope(user)
+    alert_months = [r["m"] for r in rows(f"""
+        SELECT DISTINCT to_char(al.monitoring_month, 'YYYY-MM') AS m
+        FROM alert al JOIN asset a ON a.asset_id = al.asset_id WHERE {asc} ORDER BY 1 DESC""", ap)]
+    rng = row("SELECT to_char(min(obs_date), 'YYYY-MM') AS first, to_char(max(obs_date), 'YYYY-MM') AS last "
+              "FROM cell_observation")
+    first = min([m for m in [rng["first"], alert_months[-1] if alert_months else None] if m], default=None)
+    today = dt.date.today().strftime("%Y-%m")
+    report_months: list[str] = []
+    if first:
+        y, m = map(int, first.split("-"))
+        cur = dt.date(y, m, 1)
+        while cur.strftime("%Y-%m") <= today:
+            report_months.append(cur.strftime("%Y-%m"))
+            cur = (cur + dt.timedelta(days=32)).replace(day=1)
+    return {"alert_months": alert_months, "report_months": report_months[::-1],
+            "observations": {"first": rng["first"], "last": rng["last"]}}

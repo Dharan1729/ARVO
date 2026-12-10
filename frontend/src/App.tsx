@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, logout, setUnauthorizedHandler, type User } from './api'
+import { api, bootstrapSession, hasToken, logout, setUnauthorizedHandler, type User } from './api'
 import { go, useRoute } from './router'
 import Login from './components/Login'
 import Workspace from './components/Workspace'
@@ -17,7 +17,12 @@ export default function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => setUser(null))
-    api.get<User>('/me').then(setUser).catch(() => setUser(null)).finally(() => setChecking(false))
+    // A tab with a token uses it; a new tab/bookmark exchanges the session cookie for its own token (QA M7), so the
+    // first write works instead of logging the user out.
+    const boot = hasToken()
+      ? api.get<User>('/me').catch(() => bootstrapSession())
+      : bootstrapSession()
+    boot.then(setUser).catch(() => setUser(null)).finally(() => setChecking(false))
   }, [])
 
   const signOut = useCallback(async () => { await logout(); setUser(null) }, [])
@@ -55,7 +60,7 @@ export default function App() {
       <main className="page">
         {(page === 'queue' || page === 'alert') && <Workspace user={user} selected={page === 'alert' ? route[1] : undefined} />}
         {page === 'asset' && route[1] && <AssetPage code={route[1]} user={user} />}
-        {page === 'review' && <ReviewQueue user={user} />}
+        {page === 'review' && (canReviewLinks(user) ? <ReviewQueue user={user} /> : <p className="pad">Not permitted.</p>)}
         {page === 'dashboard' && <SeniorDashboard />}
         {page === 'reports' && <ReportsPage />}
         {page === 'audit' && (canAudit ? <AuditView /> : <p className="pad">Not permitted.</p>)}

@@ -3,7 +3,7 @@ import { api, type Boundary, type TimeSeries, type User } from '../api'
 import { DecisionButtons, MatchDetail, canReviewLinks } from './LinkReview'
 import { go } from '../router'
 import { fmtArea, fmtDate, human } from '../util'
-import { SeverityLabel, StatusBadge } from './Badges'
+import { RevertedTag, SeverityLabel, StatusBadge } from './Badges'
 import { BoundaryProvenance } from './EvidencePanel'
 import MapView from './MapView'
 import TimeSeriesChart from './TimeSeriesChart'
@@ -14,7 +14,7 @@ interface AssetDetail {
   reference_status: { values: Record<string, string> | null; note: string }
   boundaries: Boundary[]; identifiers: { scheme: string; value: string; source_id: string | null }[]
   source_links: { source_record_id: number; source_id: string; native_id: string; publisher: string; match_method: string | null; match_score: number | null; iou: number | null; decision: string; decided_by: string | null; match_detail: Record<string, unknown> | null }[]
-  alerts: { alert_code: string; status: string; severity_label: string | null; area_m2: number | null; change_type: string | null; monitoring_month: string; first_seen: string | null }[]
+  alerts: { alert_code: string; status: string; severity_label: string | null; area_m2: number | null; change_type: string | null; monitoring_month: string; first_seen: string | null; reverted?: boolean }[]
   observation_summary: { n_obs: number; n_usable: number; first_obs: string | null; last_usable: string | null }
 }
 
@@ -77,7 +77,7 @@ export default function AssetPage({ code, user }: { code: string; user: User }) 
       <section className="card">
         <h3>Alert history</h3>
         {a.alerts.length ? <table className="data"><thead><tr><th>Alert</th><th>Month</th><th>Severity</th><th>Change</th><th>Area</th><th>Status</th></tr></thead>
-          <tbody>{a.alerts.map((x) => <tr key={x.alert_code} className="clickable" onClick={() => go('alert', x.alert_code)}><td className="mono">{x.alert_code}</td><td>{x.monitoring_month.slice(0, 7)}</td><td><SeverityLabel label={x.severity_label} /></td><td>{human(x.change_type)}</td><td>{fmtArea(x.area_m2)}</td><td><StatusBadge status={x.status} /></td></tr>)}</tbody></table>
+          <tbody>{a.alerts.map((x) => <tr key={x.alert_code} className="clickable" onClick={() => go('alert', x.alert_code)}><td className="mono">{x.alert_code}</td><td>{x.monitoring_month.slice(0, 7)}</td><td><SeverityLabel label={x.severity_label} /></td><td>{human(x.change_type)}</td><td>{fmtArea(x.area_m2)}</td><td><StatusBadge status={x.status} />{x.reverted && <> <RevertedTag /></>}</td></tr>)}</tbody></table>
           : <p className="tiny muted">No alerts for this asset.</p>}
       </section>
       <section className="card">

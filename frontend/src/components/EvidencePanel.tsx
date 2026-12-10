@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, download, url, type AlertPackage, type Boundary, type TimeSeries, type User } from '../api'
 import { fmtArea, fmtDate, fmtDateTime, fmtNum, human } from '../util'
-import { SeverityLabel, StatusBadge } from './Badges'
+import { RevertedTag, SeverityLabel, StatusBadge } from './Badges'
 import ChipCompare from './ChipCompare'
 import TimeSeriesChart from './TimeSeriesChart'
 import TransitionDialog from './TransitionDialog'
@@ -56,10 +56,10 @@ function InspectionForm({ code, centroid, onDone }: { code: string; centroid: { 
         <option value="">—</option>{['STRUCTURE_PRESENT', 'EARTH_FILL_PRESENT', 'NO_CHANGE_ON_GROUND', 'SEASONAL_AGRICULTURE', 'AUTHORISED_WORK', 'ACCESS_DENIED'].map((x) => <option key={x} value={x}>{human(x)}</option>)}
       </select></label>
       <label>Notes<textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-      <label>Geotagged photos<input type="file" accept="image/jpeg,image/png,image/webp,image/heic" multiple capture="environment" onChange={(e) => setFiles(e.target.files)} /></label>
+      <label>Geotagged photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple capture="environment" onChange={(e) => setFiles(e.target.files)} /></label>
       {err && <div className="error">{err}</div>}
       <button className="btn primary small" disabled={busy}>{busy ? 'Uploading…' : 'Save inspection'}</button>
-      <p className="tiny muted">Photos are stored unmodified with SHA-256; capture points &gt; 100 m from the alert are flagged.</p>
+      <p className="tiny muted">JPEG, PNG or WebP, up to 12 photos. Each photo is checked and re-encoded (the original's SHA-256 is kept in its metadata); capture points &gt; 100 m from the alert are flagged.</p>
     </form>
   )
 }
@@ -88,6 +88,14 @@ function ReviewForm({ code, onDone }: { code: string; onDone: (m: string) => voi
   )
 }
 
+/** QA M4: the chart window always reaches back 6 months before first_seen (min 24, max 120 months). */
+export function chartMonths(firstSeen: string | null | undefined): number {
+  if (!firstSeen) return 24
+  const f = new Date(`${firstSeen.slice(0, 7)}-01T00:00:00`), now = new Date()
+  const n = (now.getFullYear() - f.getFullYear()) * 12 + (now.getMonth() - f.getMonth()) + 1 + 6
+  return Math.max(24, Math.min(120, n))
+}
+
 export default function EvidencePanel({ code, user, onClose, onChanged }: { code: string; user: User; onClose: () => void; onChanged: () => void }) {
   const [pkg, setPkg] = useState<AlertPackage | null>(null)
   const [ts, setTs] = useState<TimeSeries | null>(null)
@@ -98,7 +106,7 @@ export default function EvidencePanel({ code, user, onClose, onChanged }: { code
   const load = useCallback(() => {
     api.get<AlertPackage>(`/alerts/${encodeURIComponent(code)}`).then((p) => {
       setPkg(p)
-      api.get<TimeSeries>(`/assets/${encodeURIComponent(p.asset.asset_code)}/timeseries`, { months: 24 }).then(setTs).catch(() => setTs(null))
+      api.get<TimeSeries>(`/assets/${encodeURIComponent(p.asset.asset_code)}/timeseries`, { months: chartMonths(p.persistence.first_seen) }).then(setTs).catch(() => setTs(null))
     }).catch((e) => setErr(e.message))
   }, [code])
   useEffect(load, [load])
@@ -121,12 +129,15 @@ export default function EvidencePanel({ code, user, onClose, onChanged }: { code
         <div>
           <h2>{pkg.asset.primary_name ?? pkg.asset.asset_code}</h2>
           <div className="row gap wrap"><span className="mono">{pkg.alert_code}</span><SeverityLabel label={pkg.severity_label} /><StatusBadge status={pkg.status} />
-            {pkg.provisional && <span className="tag">provisional</span>}{pkg.reverted && <span className="tag warn">change reverted after alert (transient)</span>}</div>
+            {pkg.provisional && <span className="tag">provisional</span>}{pkg.reverted && <RevertedTag long />}</div>
           <div className="tiny muted"><a href={`#/asset/${encodeURIComponent(pkg.asset.asset_code)}`}>{pkg.asset.asset_code}</a> · {human(pkg.asset.kind)} · {pkg.asset.district_name} / {pkg.asset.mandal_name} · {pkg.asset.village_name}</div>
         </div>
         <button className="btn small ghost" onClick={onClose} aria-label="Close evidence panel">✕</button>
       </header>
       <div className="legal-box" role="note"><strong>Suspected change — not a legal determination.</strong> {pkg.disclaimer}</div>
+      {pkg.reverted && <div className="reverted-box" role="note"><strong>Reverted.</strong> The latest satellite observations no longer show
+        this change (change-engine state TRANSIENT): it is likely a false or temporary detection. The case status is unchanged
+        until an officer closes it, e.g. dismiss with a reason.</div>}
       {msg && <div className="toast" role="status" onClick={() => setMsg(null)}>{msg}</div>}
 
       <section className="actions">
@@ -146,14 +157,16 @@ export default function EvidencePanel({ code, user, onClose, onChanged }: { code
         <h3>Change metrics</h3>
         <dl className="metrics">
           <div><dt>Change</dt><dd>{human(pkg.change_type)}</dd></div>
-          <div><dt>Area</dt><dd>{fmtArea(pkg.area_m2)}</dd></div>
-          <div><dt>Zone</dt><dd>{human(pkg.zone)}</dd></div>
+          <div><dt>Inside governing boundary</dt><dd><strong>{fmtArea(pkg.inside_m2 ?? za.inside_governing_m2)}</strong>{pkg.area_m2 && (pkg.inside_m2 ?? za.inside_governing_m2) != null
+            ? <span className="muted"> ({Math.round(100 * ((pkg.inside_m2 ?? za.inside_governing_m2) as number) / pkg.area_m2)}%)</span> : null}</dd></div>
+          <div><dt>Total change area</dt><dd>{fmtArea(pkg.area_m2)}{pkg.current_area_m2 != null && pkg.area_m2 != null && pkg.current_area_m2 < 0.8 * pkg.area_m2
+            ? <span className="muted"> (latest {fmtArea(pkg.current_area_m2)})</span> : null}</dd></div>
+          <div><dt>Mostly in</dt><dd>{human(pkg.zone)}</dd></div>
           <div><dt>Confidence</dt><dd>{fmtNum(pkg.confidence)}</dd></div>
           <div><dt>Severity score</dt><dd>{fmtNum(pkg.severity)}</dd></div>
           <div><dt>First seen</dt><dd>{fmtDate(pkg.persistence.first_seen)}</dd></div>
           <div><dt>Persistence</dt><dd>{pkg.persistence.n_obs_supporting ?? '—'} obs support · {pkg.persistence.n_obs_contradicting ?? 0} contradict</dd></div>
           <div><dt>Monitoring month</dt><dd>{pkg.monitoring_month}</dd></div>
-          <div><dt>Inside governing</dt><dd>{fmtArea(za.inside_governing_m2)}</dd></div>
           <div><dt>Inside buffer</dt><dd>{fmtArea(za.inside_buffer_m2)}</dd></div>
           <div><dt>Adjacent ≤ 100 m</dt><dd>{fmtArea(za.adjacent_100m_m2)}</dd></div>
           <div><dt>Assignee / due</dt><dd>{pkg.assignee ?? '—'}{pkg.due_at ? ` · ${fmtDate(pkg.due_at)}` : ''}</dd></div>
@@ -173,6 +186,9 @@ export default function EvidencePanel({ code, user, onClose, onChanged }: { code
         <h4>Processing provenance</h4>
         <table className="data tiny"><thead><tr><th>Run</th><th>Kind</th><th>Code</th><th>Model</th><th>Params hash</th></tr></thead>
           <tbody>{pkg.provenance.runs.map((r) => <tr key={r.run_id}><td className="mono">{r.run_id?.slice(0, 8)}</td><td>{r.kind}</td><td>{r.code_version}</td><td>{r.model_name ?? '—'}</td><td className="mono">{r.params_sha256?.slice(0, 12)}</td></tr>)}</tbody></table>
+        {(pkg.provenance.models ?? []).length > 0 && (
+          <p className="tiny">Segmentation model: {pkg.provenance.models!.map((m) => `${m.name} (${m.architecture ?? m.task}, sha256 ${(m.artifact_sha256 ?? '—').slice(0, 12)}, ${m.n_products} land-state products used, ${m.approved_by ? `approved by ${m.approved_by}` : 'not yet approved'})`).join('; ')}</p>
+        )}
         <details className="tiny"><summary>Evidence register ({pkg.evidence.length})</summary>
           <ul>{pkg.evidence.map((e) => <li key={e.evidence_id}>{human(e.kind)} {e.obs_date} {e.url && <a href={url(e.url)} target="_blank" rel="noreferrer">open</a>} <span className="mono">sha256 {e.sha256.slice(0, 16)}…</span></li>)}</ul>
         </details>

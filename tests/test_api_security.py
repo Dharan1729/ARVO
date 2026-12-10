@@ -316,3 +316,13 @@ def test_inspection_photo_cap_and_closed_alert(api):
         c.execute(text("UPDATE alert SET status = 'CLOSED' WHERE alert_code = 'DEMO-ALT-0005'"))
     r = api.post("/alerts/DEMO-ALT-0005/inspection", headers=insp, data={"lon": "78.3", "lat": "17.5"})
     assert r.status_code == 409
+
+
+def test_month_options_follow_the_data(api):
+    r = api.get("/stats/months", headers=login(api, "officer2")).json()
+    with _db().connect() as c:
+        want = c.execute(text("""SELECT DISTINCT to_char(al.monitoring_month, 'YYYY-MM') FROM alert al
+                                 JOIN asset a ON a.asset_id = al.asset_id WHERE a.district_code = 'DEMO-DS'
+                                 ORDER BY 1 DESC""")).scalars().all()
+    assert r["alert_months"] == want and r["report_months"][0] >= want[0]
+    assert r["report_months"][-1] <= min(want[-1], r["observations"]["first"] or want[-1])
