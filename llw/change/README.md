@@ -73,8 +73,11 @@ The cache is keyed by a hash of the AOI and the land-state config, and new dates
 Pixel ownership goes to the best zone rank (interior < band < buffer < outer). On a tie the smaller asset wins,
 because tanks in a cascade overlap.
 
-A polygon's zone is the first one in this order that holds at least 200 m² of it: INSIDE_GOVERNING (interior
-only) → BOUNDARY_UNCERTAIN → INSIDE_BUFFER → ADJACENT_OUTER. Area per zone is stored in `zone_areas`.
+A polygon's **primary zone is the zone holding the largest share of its area** (zones under 200 m² are ignored
+unless nothing reaches 200 m²; ties go to the legally more important zone: INSIDE_GOVERNING (interior only) →
+BOUNDARY_UNCERTAIN → INSIDE_BUFFER → ADJACENT_OUTER). Area per zone is stored in `zone_areas`, and the area inside
+the governing interior separately in `alert.inside_m2`. (Until 2026-12 the first zone with ≥ 200 m² won, so a
+5 ha polygon with 0.4 ha inside the lake was labelled "inside governing"; QA B2.)
 
 **3. Land state per date.**
 
@@ -169,7 +172,10 @@ Monitoring starts the day after the reference period ends.
 **10. Scoring (FR-C7).** These are heuristics.
 
 * severity = zone_w × type_w × (0.6 + 0.4·(0.5·area_f + 0.3·priority_f + 0.2·persistence_f))
-  * zone_w: GOV 1.0, BAND 0.7, BUFFER 0.8, OUTER 0.4.
+  * zone weights: GOV 1.0, BAND 0.7, BUFFER 0.8, OUTER 0.4. **Only the area inside the protected zones counts:**
+    weighted area = Σ zone weight × zone area; zone_w = weighted area / total area (the area-weighted mean
+    weight), and area_f uses the weighted area. A change entirely inside the governing interior scores exactly
+    as before; one that is mostly in the outer ring scores much lower.
   * type_w: BUILT 1.0, FILL 0.9, AGRI 0.6, WATER_LOSS 0.5.
   * area_f = log(area / 500 m²) / log(10 000 / 500), clipped to 0..1.
   * priority_f: priority 1 → 1, priority 5 → 0.
@@ -190,16 +196,27 @@ Monitoring starts the day after the reference period ends.
 On top of that:
 
 * **Provisional alerts:** a single-observation BUILT/FILL inside the governing geometry with severity ≥ 0.75.
-* **Budget:** top 25 new alerts per cell per month by severity × confidence (FR-C10, applied per cell in the
-  pilot). The rest stay candidates and compete again next month.
-* An alerted track that grows or changes **updates** its alert. `governing_boundary_id` and `monitoring_month`
-  stay frozen.
+* **Budget:** top 25 new alerts per cell per month by severity × confidence, then by area inside the governing
+  boundary (FR-C10, applied per cell in the pilot). The rest stay candidates and compete again next month.
+* **One alert follows one track** (`alert.track_key`). An alerted track that grows or changes **updates its own**
+  alert. `governing_boundary_id` and `monitoring_month` stay frozen; `first_seen` can only move earlier. A
+  different track overlapping the same place gets its own alert. (Before 2026-12 a new track could take over any
+  open overlapping alert, so tracks overwrote each other's geometry and summary; QA M9.)
+* **Resolved alerts are frozen** (DISMISSED, CLOSED, NO_ENCROACHMENT, AUTHORISED_WORK, MERGED): geometry,
+  scores and summary stay what was reviewed. If the track then grows ≥ 1.5× and by ≥ 500 m², it is detached and
+  competes for a new alert the next month.
+* The alert keeps the cumulative footprint (`area_m2`, every pixel ever matched) and the latest month's extent
+  (`current_area_m2`); the summary mentions the latest extent when it is below 80 % of the footprint.
 * Alert code: `ALR-{YYYY-MM}-{cell}-{nnnn}`.
-* The summary is plain language, e.g. "~2,500 m² of earth fill / disturbed ground inside mapped waterbody boundary,
-  first seen 2024-02-06, persisted in 3 observations; still present after a wet-season refill. Reference state
-  W → now F. Not a legal determination."
-* Alerted tracks that later revert set `alert.candidate_state = TRANSIENT`. This is the FP proxy; the alert status
-  itself belongs to the API.
+* The summary is plain language and leads with the inside area, e.g. "~2,500 m² of earth fill / disturbed ground:
+  1,500 m² (60%) inside the mapped waterbody boundary, 1,000 m² within 100 m outside the buffer; mostly inside the
+  mapped waterbody boundary. First seen 2024-02-06, persisted in 3 observations; still present after a wet-season
+  refill. Reference state W → now F. Not a legal determination."
+* An alerted track that later reverts sets `candidate_state = TRANSIENT` on **its own** alert and the summary says
+  "REVERTED in YYYY-MM … treat as a likely false or temporary change" instead of "still present". This is the FP
+  proxy; the alert status itself belongs to the API, which ranks reverted alerts last and counts them separately.
+* ML runs record the segmentation model on the CHANGE `pipeline_run` (`model_version_id`, and
+  `params.model_version_ids` when several were used).
 
 **12. FR-C9.** `asset_month_status` gets one row per monitored asset × month:
 
@@ -228,8 +245,10 @@ On top of that:
 * **Alerts form one published set per cell.** A publishing re-run of months ≥ F deletes the *untouched* alerts of
   that cell. Untouched means status NEW with no transition, review, inspection or referral. Each deletion is
   written to `audit_event` as `DELETE_RERUN`. The re-run then re-creates them with the same deterministic codes.
-* Alerts a human has touched are never deleted. If the re-run produces the same change (same track_key, or the
-  same asset with IoU > 0.3), it re-links the candidate to the existing alert instead of creating a duplicate.
+* Alerts a human has touched are never deleted (an alert that another alert was merged into also counts as
+  touched). If the re-run produces the same change (same track_key, or the same asset with IoU > 0.3 against a
+  touched alert whose own track is not live in this run), it re-links the candidate to the existing alert instead
+  of creating a duplicate. Untouched alerts are never re-linked.
 * `--shadow` writes candidates only.
 * Tracker snapshots for each month are stored under `data/baselines/{cell}/{engine_key}/tracker/` so that
   `close-month` resumes without a full replay. A snapshot is invalidated when the baseline or AOI hash changes.
