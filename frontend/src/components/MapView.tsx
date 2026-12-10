@@ -62,6 +62,7 @@ export default function MapView({ alerts, selected, onSelect, focus, selectedGeo
     m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left')
     m.on('load', () => setReady(true))
     map.current = m
+    if (import.meta.env.DEV && !compact) (window as unknown as { __llwMap?: MlMap }).__llwMap = m   // e2e hook, dev only
     return () => { m.remove(); map.current = null }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 

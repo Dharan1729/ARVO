@@ -175,6 +175,8 @@ CREATE INDEX IF NOT EXISTS revoked_session_exp_idx ON revoked_session (expires_a
 -- cumulative footprint; current_area_m2 is the latest month's extent. Backfilled from zone_areas for old rows.
 ALTER TABLE alert ADD COLUMN IF NOT EXISTS inside_m2 double precision;
 ALTER TABLE alert ADD COLUMN IF NOT EXISTS current_area_m2 double precision;
+-- was_provisional: the alert was raised as PROVISIONAL (single observation); kept after it is confirmed or reverts
+ALTER TABLE alert ADD COLUMN IF NOT EXISTS was_provisional boolean NOT NULL DEFAULT false;
 UPDATE alert SET inside_m2 = coalesce((zone_areas->>'INSIDE_GOVERNING')::double precision, 0)
  WHERE inside_m2 IS NULL AND zone_areas IS NOT NULL;
 CREATE INDEX IF NOT EXISTS alert_candidate_state_idx ON alert (candidate_state);

@@ -81,7 +81,8 @@ def plan_alerts(tracks: list[Track], touched: list[int], month: date, cfg: Chang
         if t.alert_code and t.tid in tset:
             if t.state == "PERSISTENT":
                 t.state = "ALERTED"
-            plans.append(AlertPlan(t, "UPDATE", provisional=(t.state == "NEW")))
+            # still unconfirmed (NEW) or reverted before confirmation (TRANSIENT) → a provisional alert stays provisional
+            plans.append(AlertPlan(t, "UPDATE", provisional=(t.state in ("NEW", "TRANSIENT"))))
     new = [t for t in tracks if t.alert_code is None and (eligible(t, cfg) or t.provisional_ok)]
     new.sort(key=lambda t: (-(t.severity * t.confidence), -t.inside_m2, -t.area_m2, t.key))
     budget = int(cfg["alerts"]["budget_per_cell_month"])
@@ -295,10 +296,10 @@ def write_alerts(c, geo: CellGeometry, tracks: list[Track], touched: list[int], 
                     severity_label, severity, confidence, monitoring_month, first_seen, provisional, summary,
                     district_code, mandal_code, run_id, engine_key, track_key, cell_id, confirmed, n_obs_supporting,
                     last_seen, from_class, to_class, zone_areas, candidate_state, asset_coverage, inside_m2,
-                    current_area_m2)
+                    current_area_m2, was_provisional)
                 VALUES (:code, CAST(:asset AS uuid), :gb, ST_Multi(ST_GeomFromWKB(decode(:wkb,'hex'),4326)), :area, :ct,
                     CAST(:zone AS zone_class), :sl, :sev, :conf, :mm, :fs, :prov, :sum, :dc, :mc, CAST(:run AS uuid),
-                    :ek, :tk, :cell, :cf, :ns, :ls, :fc, :tc, CAST(:za AS jsonb), :cs, :cov, :ins, :cur)
+                    :ek, :tk, :cell, :cf, :ns, :ls, :fc, :tc, CAST(:za AS jsonb), :cs, :cov, :ins, :cur, :prov)
                 RETURNING alert_id"""), params).scalar()
         else:
             cur = c.execute(text("SELECT alert_id, status::text AS status, area_m2 FROM alert WHERE alert_code = :code"),

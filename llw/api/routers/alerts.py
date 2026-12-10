@@ -103,7 +103,7 @@ def list_alerts(user: Principal, page: Page, fmt: str = "json", sort: str = "sev
                al.confidence, round(al.area_m2::numeric, 1)::float AS area_m2, al.change_type, al.zone::text AS zone,
                al.monitoring_month::text AS monitoring_month, al.first_seen::text AS first_seen, al.provisional,
                al.assignee, al.due_at, al.created_at, al.updated_at,
-               al.candidate_state, coalesce({REVERTED_SQL}, false) AS reverted,
+               al.candidate_state, coalesce({REVERTED_SQL}, false) AS reverted, al.was_provisional,
                round({INSIDE_SQL}::numeric, 1)::float AS inside_m2,
                (now()::date - coalesce(al.first_seen, al.monitoring_month, al.created_at::date)) AS age_days,
                a.asset_code, a.primary_name AS asset_name, a.kind::text AS asset_kind,
@@ -271,7 +271,7 @@ def alert_package(code: str, user: Principal) -> dict:
         "reverted": al.get("candidate_state") == "TRANSIENT",
         "inside_m2": al.get("inside_m2") if al.get("inside_m2") is not None else
                      (al.get("zone_areas") or {}).get("INSIDE_GOVERNING"),
-        "current_area_m2": al.get("current_area_m2"),
+        "current_area_m2": al.get("current_area_m2"), "was_provisional": al.get("was_provisional"),
         "assignee": al["assignee"], "due_at": al["due_at"], "created_at": al["created_at"],
         "updated_at": al["updated_at"], "merged_into": merged_into["alert_code"] if merged_into else None,
         "geometry": geo["geometry"], "centroid": {"lon": geo["lon"], "lat": geo["lat"]},

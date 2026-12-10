@@ -1,5 +1,12 @@
 # Change-engine calibration sweep (2026-11-07)
 
+> **Engine version note (2026-12-10).** The engine keys in this document (e.g. `ml-438b51b1`) were produced by
+> `ENGINE_VERSION = "1"`. Version 2 changed how zones, severity, ranking, alert re-linking and summaries are
+> computed (llw/change/README.md, "Engine versions"), so the same config now hashes to a different key
+> (`config/change.yaml` in ml mode: `ml-2e33a6be`). The candidate-level detection (land state, flags, tracking,
+> persistence) is unchanged, so the track counts here still hold; severity labels, zone counts and alert budgets
+> do not, and the sweep should be re-read with that in mind.
+
 **Status: label-free calibration.** Nothing here is accuracy. No human-verified change labels exist yet. Every metric below is an *operational proxy*, and the thresholds remain heuristics until the pilot labelling workflow (docs/08) produces precision@k.
 
 ## Setup

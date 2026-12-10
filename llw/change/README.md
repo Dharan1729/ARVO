@@ -236,6 +236,16 @@ On top of that:
   observation, light-blue shading for S1-only months, and the first-seen date.
 * Files go to `data/evidence/{alert_code}/`. `evidence_item` rows store the sha256 and a uri relative to `data_dir`.
 
+## Engine versions
+
+`ENGINE_VERSION` (llw/change/config.py) is part of the `engine_key` hash, so a semantic change without a config
+change still yields a new key and leaves earlier candidates intact for comparison.
+
+| version | date | key (config/change.yaml, ml) | change |
+|---|---|---|---|
+| 1 | 2026-11 | `ml-438b51b1` | calibration sweep (docs/dev/change-calibration-2026-11.md) |
+| 2 | 2026-12 | `ml-2e33a6be` | zone by largest area share; severity and ranking on the zone-weighted (inside) area; `inside_m2` / `current_area_m2`; one alert per track (no re-link of untouched alerts, `first_seen` only moves earlier); resolved alerts frozen; reverted alerts get a REVERTED summary; a provisional alert stays provisional if its track reverts before confirmation, and `was_provisional` records that it was raised provisionally. Tracking, land state and persistence are unchanged, so alert codes did not change between v2 replays. |
+
 ## Idempotency and versioning
 
 * `engine_key` = `{mode}-{sha8(config + engine version)}`. Candidates are versioned by engine key: index and ML

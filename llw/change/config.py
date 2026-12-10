@@ -13,7 +13,9 @@ import yaml
 from llw.config import REPO_ROOT, settings
 
 CHANGE_YAML = REPO_ROOT / "config" / "change.yaml"
-ENGINE_VERSION = "1"   # bump when algorithm semantics change without a config change
+ENGINE_VERSION = "2"   # bump when algorithm semantics change without a config change
+# 2 (2026-12): zone by largest area share, inside-area-weighted severity/ranking, one track per alert, resolved
+#   alerts frozen, reverted summaries, provisional flag kept for reverted provisional alerts (see README "Changes")
 
 CHANGE_TYPES = ("FILL", "BUILT", "AGRI_INGRESS", "WATER_LOSS")
 ZONES = ("INSIDE_GOVERNING", "BOUNDARY_UNCERTAIN", "INSIDE_BUFFER", "ADJACENT_OUTER", "OUTSIDE")

@@ -173,6 +173,10 @@ def test_plan_alerts_budget_rules_and_provisional():
     assert {p.track.tid for p in plans2 if p.action == "UPDATE"} == {1, 3}
     assert {p.track.tid for p in plans2 if p.action == "NEW"} == {2, 6}
     assert [p.provisional for p in plans2 if p.track.tid == 6] == [True]
+    # a provisional alert whose track reverts before confirmation stays provisional (evals finding)
+    ts[5].state = "TRANSIENT"
+    plans3, _ = plan_alerts(ts, [6], date(2024, 3, 1), cfg, "C01")
+    assert [p.provisional for p in plans3 if p.track.tid == 6] == [True]
 
 
 def test_summary_text_and_polygonize():
