@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import uuid
 from datetime import date
 
+import numpy as np
 import pytest
 import shapely
 from sqlalchemy import text
@@ -148,3 +149,47 @@ def test_evidence_package_files(prepared):
     assert abs(before.month - after.month) in (0, 1, 11)                 # same season
     for i in items:
         assert Path(i["path"]).exists() and len(i["sha256"]) == 64
+
+
+def _mk_track(geo, tid, key, pos, first_seen):
+    from llw.change import scoring as SC
+    from llw.change.detect import Track
+    t = Track(tid, key, 0, pos.astype(np.int32), pos.astype(np.int32), first_seen, first_seen,
+              state="PERSISTENT", confirmed=True, change_type="BUILT", from_class="W", to_class="I",
+              severity=0.9, confidence=0.9)
+    t.zone_areas = SC.zone_areas(geo.zone[pos])
+    t.zone = SC.zone_label(t.zone_areas)
+    return t
+
+
+def test_one_track_per_alert_and_resolved_alerts_frozen(conn, prepared):
+    """QA M9: an overlapping NEW track must not take over another track's (untouched) alert; first_seen and the
+    summary stay consistent. Resolved alerts are frozen and a materially regrown track is detached."""
+    p = prepared
+    geo, cfg = p["geo"], p["cfg"]
+    _register_assets(conn, geo)
+    gov = np.sort(geo.assets[0].gov_pos)
+    a = _mk_track(geo, 1, "K-A", gov[:60], date(2024, 1, 10))
+    write_alerts(conn, geo, [a], [1], date(2024, 2, 1), cfg, None)
+    b = _mk_track(geo, 2, "K-B", gov[20:80], date(2025, 1, 10))           # IoU ≈ 0.5 with A, a year later
+    write_alerts(conn, geo, [a, b], [2], date(2025, 2, 1), cfg, None)
+    rows = conn.execute(text("SELECT alert_code, track_key, first_seen, summary, area_m2 FROM alert "
+                             "WHERE cell_id = 'T01' ORDER BY alert_code")).all()
+    assert [r.track_key for r in rows] == ["K-A", "K-B"], rows
+    assert rows[0].first_seen == date(2024, 1, 10) and "First seen 2024-01-10" in rows[0].summary
+    assert a.alert_code == rows[0].alert_code and b.alert_code == rows[1].alert_code
+    # B reverts: only B's alert is marked, with a reverted summary
+    b.state, b.closed_on = "TRANSIENT", date(2025, 6, 1)
+    write_alerts(conn, geo, [a, b], [2], date(2025, 6, 1), cfg, None)
+    st = dict(conn.execute(text("SELECT track_key, candidate_state FROM alert WHERE cell_id = 'T01'")).all())
+    assert st == {"K-A": "ALERTED", "K-B": "TRANSIENT"}
+    assert "REVERTED" in conn.execute(text("SELECT summary FROM alert WHERE track_key = 'K-B'")).scalar()
+    # A's alert is dismissed by a human → frozen; A then doubles in size → detached for a new alert
+    conn.execute(text("UPDATE alert SET status = 'DISMISSED' WHERE track_key = 'K-A'"))
+    before = conn.execute(text("SELECT area_m2, summary FROM alert WHERE track_key = 'K-A'")).one()
+    a.footprint = gov[:150].astype(np.int32)
+    a.current = a.footprint
+    st = write_alerts(conn, geo, [a, b], [1], date(2025, 7, 1), cfg, None)
+    after = conn.execute(text("SELECT area_m2, summary FROM alert WHERE track_key = 'K-A'")).one()
+    assert tuple(after) == tuple(before) and st["frozen_resolved"] == 1 and st["detached_regrowth"] == 1
+    assert a.alert_code is None and a.state == "PERSISTENT"

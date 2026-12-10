@@ -113,11 +113,27 @@ def test_zone_raster_and_ownership():
 
 
 def test_zone_label_rules():
-    sc = CFG["scoring"]
-    assert SC.zone_label({"INSIDE_GOVERNING": 300, "INSIDE_BUFFER": 900}, 200) == "INSIDE_GOVERNING"
+    # primary zone = largest share (QA B2), ties to the legally more important zone, tiny zones ignored
+    assert SC.zone_label({"INSIDE_GOVERNING": 300, "INSIDE_BUFFER": 900}, 200) == "INSIDE_BUFFER"
+    assert SC.zone_label({"INSIDE_GOVERNING": 900, "INSIDE_BUFFER": 300}, 200) == "INSIDE_GOVERNING"
+    assert SC.zone_label({"INSIDE_GOVERNING": 400, "ADJACENT_OUTER": 400}, 200) == "INSIDE_GOVERNING"
     assert SC.zone_label({"INSIDE_GOVERNING": 100, "BOUNDARY_UNCERTAIN": 400}, 200) == "BOUNDARY_UNCERTAIN"
     assert SC.zone_label({"ADJACENT_OUTER": 600}, 200) == "ADJACENT_OUTER"
+    assert SC.zone_label({"INSIDE_BUFFER": 100}, 200) == "INSIDE_BUFFER"
     assert SC.zone_label({}, 200) == "OUTSIDE"
+    # the QA example: 5.24 ha polygon with 4,355 m² inside the lake is not "inside governing"
+    qa = {"INSIDE_GOVERNING": 4355, "BOUNDARY_UNCERTAIN": 1700, "INSIDE_BUFFER": 1945, "ADJACENT_OUTER": 44400}
+    assert SC.zone_label(qa, 200) == "ADJACENT_OUTER" and SC.inside_m2(qa) == 4355
+
+
+def test_severity_uses_area_inside_protected_zones():
+    sc = CFG["scoring"]
+    inside = {"INSIDE_GOVERNING": 5000}
+    mostly_out = {"INSIDE_GOVERNING": 4355, "BOUNDARY_UNCERTAIN": 1700, "INSIDE_BUFFER": 1945, "ADJACENT_OUTER": 44400}
+    s_in = SC.severity("INSIDE_GOVERNING", "BUILT", 5000, 3, "PERSISTENT", True, sc, 500, zone_areas=inside)
+    s_out = SC.severity("ADJACENT_OUTER", "BUILT", 52400, 3, "PERSISTENT", True, sc, 500, zone_areas=mostly_out)
+    assert s_in == SC.severity("INSIDE_GOVERNING", "BUILT", 5000, 3, "PERSISTENT", True, sc, 500)  # unchanged if all inside
+    assert s_out < s_in and SC.severity_label(s_out, sc) != "High"
 
 
 def test_severity_and_confidence():
@@ -170,9 +186,14 @@ def test_summary_text_and_polygonize():
     t = _track(1, "PERSISTENT", 0.8, 0.8, ctype="FILL")
     t.footprint = pos
     t.evidence = []
+    t.zone_areas = {"INSIDE_GOVERNING": 1500.0, "ADJACENT_OUTER": 1000.0}
     s = summary_text(t, geo, provisional=False)
-    assert "earth fill" in s and "inside mapped waterbody boundary" in s and "first seen 2024-01-05" in s
-    assert "Not a legal determination" in s
+    assert "earth fill" in s and "1,500 m² (60%) inside the mapped waterbody boundary" in s, s
+    assert "1,000 m² within 100 m outside the buffer" in s and "First seen 2024-01-05" in s
+    assert "Not a legal determination" in s and "REVERTED" not in s
+    t.state, t.closed_on, t.confirmed = "TRANSIENT", date(2024, 6, 1), True
+    s = summary_text(t, geo, provisional=False)
+    assert "REVERTED in 2024-06" in s and "still present" not in s
 
 
 def test_partial_cell_coverage_recorded():

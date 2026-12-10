@@ -81,6 +81,20 @@ def _evidence(cell_id: str, opt: Options, force: bool) -> dict:
     return evidence_cell(cell_id, cfg, geo, cache, bl, force, opt.run_id, opt.data_dir)
 
 
+def _model_versions(cells: list[str]) -> list[str]:
+    """Model versions of the ML land-state products the cells read (most-used first)."""
+    try:
+        from sqlalchemy import text
+        from llw.db import engine
+        with engine().connect() as c:
+            return [str(r[0]) for r in c.execute(text("""
+                SELECT model_version_id FROM cell_product WHERE product = 'landstate' AND cell_id = ANY(:c)
+                  AND model_version_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC"""), {"c": cells})]
+    except Exception:  # noqa: BLE001  — provenance is best effort; never block a run
+        log.warning("could not look up model versions for %s", cells, exc_info=True)
+        return []
+
+
 def status() -> int:
     from llw.change.baseline import baseline_dir
     from llw.change.io import CellCache, ard_dir, cache_dir, list_dates
@@ -136,7 +150,10 @@ def main(argv=None) -> int:
     run_id = None
     if not args.no_db:
         from llw.db import start_run
-        run_id = start_run(kind, params)
+        mv = _model_versions(cells) if cfg.mode == "ml" else []
+        if mv:
+            params["model_version_ids"] = mv     # provenance (QA M8): which segmentation model produced the inputs
+        run_id = start_run(kind, params, model_version_id=mv[0] if len(mv) == 1 else None)
     opt = Options(mode=cfg.mode, include_draft=args.include_draft, publish=not args.shadow, use_db=not args.no_db,
                   run_id=run_id, config_path=args.config)
     workers = max(1, min(len(cells), args.workers or int(cfg["run"]["max_workers"])))

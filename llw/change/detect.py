@@ -106,7 +106,22 @@ class Track:
 
     @property
     def area_m2(self) -> float:
+        """Cumulative footprint: every pixel ever matched to this track (only grows)."""
         return float(self.footprint.size * SC.PIXEL_M2)
+
+    @property
+    def current_area_m2(self) -> float:
+        """Latest extent: the pixels matched in the most recent month that saw the change."""
+        cur = getattr(self, "current", None)
+        return float((cur.size if cur is not None else self.footprint.size) * SC.PIXEL_M2)
+
+    @property
+    def inside_m2(self) -> float:
+        return SC.inside_m2(self.zone_areas or {})
+
+    @property
+    def weighted_area_m2(self) -> float:
+        return float(getattr(self, "_weighted_area", self.inside_m2))
 
     def support_dates(self, sensor: str | None = None) -> list[date]:
         return sorted({e.d for e in self.evidence if e.kind == "S" and (sensor is None or e.sensor == sensor)})
@@ -532,7 +547,8 @@ class Detector:
         boost = float(self.cfg["trajectory"]["confidence_boost"]) if self.cfg["trajectory"]["enabled"] else 0.0
         t.confidence = SC.confidence(signal, t.n_support, t.n_contra, quality, t.traj_frac, boost)
         t.severity = SC.severity(t.zone, t.change_type, t.area_m2, a.info.priority, t.state, t.confirmed, sc,
-                                 self.mmu * SC.PIXEL_M2)
+                                 self.mmu * SC.PIXEL_M2, zone_areas=t.zone_areas)
+        t._weighted_area = SC.weighted_area(t.zone_areas, sc)
         if t.change_type in ("WATER_LOSS", "AGRI_INGRESS"):
             t.seasonal_test = "PASS"
             hok = bl.hist_ok[m, t.footprint].mean() if t.footprint.size else 0
@@ -544,6 +560,7 @@ class Detector:
                             and t.change_type in ("BUILT", "FILL")
                             and t.severity >= float(sc["provisional_min_severity"]))
         t.history.append({"month": month.isoformat(), "state": t.state, "area_m2": t.area_m2,
+                          "inside_m2": t.inside_m2, "current_area_m2": t.current_area_m2,
                           "n_sup": t.n_support, "n_con": t.n_contra, "type": t.change_type,
                           "sev": t.severity, "conf": t.confidence})
         if month not in t.touched_months:

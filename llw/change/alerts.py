@@ -6,9 +6,16 @@ Alert rules (FR-C6, FR-C7, FR-C10):
   wet-season refill; AGRI_INGRESS needs support in an expected-wet month);
 * **provisional** alerts: single-observation BUILT/FILL inside the governing geometry with severity ≥
   `provisional_min_severity`; they become normal alerts once persistent;
-* at most `budget_per_cell_month` *new* alerts per cell per month, ranked by severity × confidence; the rest
-  stay PERSISTENT candidates and compete again next month;
-* an already-alerted track that grows/changes **updates** its alert (FR-C8), never creates a second one.
+* at most `budget_per_cell_month` *new* alerts per cell per month, ranked by severity × confidence (severity is
+  driven by the area inside the protected zones, see scoring.weighted_area), then by the area inside the
+  governing boundary; the rest stay PERSISTENT candidates and compete again next month;
+* an already-alerted track that grows/changes **updates** its own alert (FR-C8), never creates a second one;
+  one alert follows one tracked change (alert.track_key), so a different track never overwrites it;
+* an alert a human has **resolved** (dismissed, closed, no encroachment, authorised, merged) is frozen: what was
+  reviewed stays what the dossier shows. If its track then grows materially (``regrowth_factor``), the track is
+  detached and competes for a NEW alert next month;
+* a track that reverts (TRANSIENT) marks its own alert ``candidate_state = TRANSIENT`` and rewrites the summary
+  as reverted; a re-seen track clears it again.
 
 Idempotency (see README): alert codes are deterministic per (month, cell, rank); a re-run deletes the
 untouched (status NEW, no transition/review/inspection/referral) alerts it previously produced for the
@@ -33,6 +40,8 @@ from llw.change.io import CellGeometry, to_wgs84
 log = logging.getLogger("llw.change.alerts")
 ACTOR = "llw.change"
 CLOSED_STATUSES = ("DISMISSED", "CLOSED", "NO_ENCROACHMENT", "AUTHORISED_WORK", "MERGED")
+REGROWTH_FACTOR = 1.5          # resolved alert: track detached for a new alert when its area grows ≥ 1.5× ...
+REGROWTH_MIN_M2 = 500.0        # ... and by ≥ 500 m² (one minimum mapping unit)
 
 TYPE_PHRASE = {"BUILT": "new built-up surface", "FILL": "earth fill / disturbed ground",
                "AGRI_INGRESS": "cultivation in a normally-wet part of the waterbody",
@@ -74,7 +83,7 @@ def plan_alerts(tracks: list[Track], touched: list[int], month: date, cfg: Chang
                 t.state = "ALERTED"
             plans.append(AlertPlan(t, "UPDATE", provisional=(t.state == "NEW")))
     new = [t for t in tracks if t.alert_code is None and (eligible(t, cfg) or t.provisional_ok)]
-    new.sort(key=lambda t: (-(t.severity * t.confidence), -t.area_m2, t.key))
+    new.sort(key=lambda t: (-(t.severity * t.confidence), -t.inside_m2, -t.area_m2, t.key))
     budget = int(cfg["alerts"]["budget_per_cell_month"])
     chosen, deferred = new[:budget], new[budget:]
     seq = start_seq
@@ -91,20 +100,41 @@ def plan_alerts(tracks: list[Track], touched: list[int], month: date, cfg: Chang
                                                                          if p.action == "NEW")}
 
 
+def _m2(x: float) -> str:
+    return f"{round(x, -2):,.0f} m²" if x >= 100 else f"{x:,.0f} m²"
+
+
 def summary_text(t: Track, geo: CellGeometry, provisional: bool) -> str:
+    """Officer-facing summary. Leads with how much of the change is inside the governing boundary (QA B2)."""
     a = geo.assets[t.asset_idx].info
     gov = GOV_LABEL.get(a.governing_btype or "", "governing boundary")
     buf = "notified buffer" if a.buffer_btype == "BUFFER_NOTIFIED" else "derived (non-statutory) buffer"
-    zone = {"INSIDE_GOVERNING": f"inside {gov}",
-            "BOUNDARY_UNCERTAIN": f"on the edge of the {gov} (within boundary uncertainty)",
-            "INSIDE_BUFFER": f"inside the {buf}", "ADJACENT_OUTER": "within 100 m outside the buffer",
-            "OUTSIDE": "outside the monitored zones"}[t.zone]
+    where = {"INSIDE_GOVERNING": f"inside the {gov}",
+             "BOUNDARY_UNCERTAIN": f"on the edge of the {gov} (within boundary uncertainty)",
+             "INSIDE_BUFFER": f"inside the {buf}", "ADJACENT_OUTER": "within 100 m outside the buffer",
+             "OUTSIDE": "outside the monitored zones"}
+    za = t.zone_areas or {}
+    total = t.area_m2
+    inside = SC.inside_m2(za)
+    pct = f" ({inside / total:.0%})" if total > 0 and inside > 0 else ""
+    s = f"~{_m2(total)} of {TYPE_PHRASE[t.change_type]}: {_m2(inside) if inside else 'none'}{pct} {where['INSIDE_GOVERNING']}"
+    rest = [f"{_m2(za[z])} {where[z]}" for z in ("BOUNDARY_UNCERTAIN", "INSIDE_BUFFER", "ADJACENT_OUTER")
+            if za.get(z, 0) >= 100]
+    if rest:
+        s += ", " + ", ".join(rest)
+    s += f"; mostly {where[t.zone]}"
+    cur = t.current_area_m2
+    if total > 0 and cur < 0.8 * total:
+        s += f". Latest extent ~{_m2(cur)} (the area above is everything seen since first detection)"
     n = t.n_support
-    s = (f"~{round(t.area_m2, -2):,.0f} m² of {TYPE_PHRASE[t.change_type]} {zone}, first seen {t.first_seen:%Y-%m-%d}, "
-         f"persisted in {n} observation{'s' if n != 1 else ''}")
+    s += f". First seen {t.first_seen:%Y-%m-%d}, persisted in {n} observation{'s' if n != 1 else ''}"
     if t.n_contra:
         s += f" ({t.n_contra} contradicting)"
-    if t.confirmed:
+    if t.state == "TRANSIENT":
+        when = f" in {t.closed_on:%Y-%m}" if t.closed_on else ""
+        s += (f". REVERTED{when}: the latest observations no longer show the change (last seen "
+              f"{t.last_seen:%Y-%m-%d}); treat as a likely false or temporary change")
+    elif t.confirmed:
         s += "; still present after a wet-season refill"
     if t.from_class:
         s += f". Reference state {t.from_class} → now {t.to_class}"
@@ -125,27 +155,31 @@ def _geom_wkb(geo: CellGeometry, pos: np.ndarray) -> str:
     return shapely.to_wkb(g, hex=True)
 
 
+# An alert a human has worked on (or that another alert was merged into): kept and re-linked by re-runs.
+TOUCHED_SQL = """(al.status <> 'NEW' OR EXISTS (SELECT 1 FROM alert_transition x WHERE x.alert_id = al.alert_id)
+    OR EXISTS (SELECT 1 FROM review x WHERE x.alert_id = al.alert_id)
+    OR EXISTS (SELECT 1 FROM field_inspection x WHERE x.alert_id = al.alert_id)
+    OR EXISTS (SELECT 1 FROM referral x WHERE x.alert_id = al.alert_id)
+    OR EXISTS (SELECT 1 FROM alert x WHERE x.merged_into = al.alert_id))"""
+
+
 def cleanup_for_rerun(c, cell_id: str, engine_key: str, from_month: date, keep_track_keys: set[str],
                       publish: bool) -> dict:
     """Remove outputs that this re-run will regenerate (see module docstring). Returns counts."""
     out = {"alerts_deleted": 0, "alerts_kept_touched": 0, "candidates_deleted": 0}
     if publish:
-        rows = c.execute(text("""
-            SELECT al.alert_id, al.alert_code, al.engine_key,
-                   (al.status <> 'NEW' OR EXISTS (SELECT 1 FROM alert_transition x WHERE x.alert_id = al.alert_id)
-                    OR EXISTS (SELECT 1 FROM review x WHERE x.alert_id = al.alert_id)
-                    OR EXISTS (SELECT 1 FROM field_inspection x WHERE x.alert_id = al.alert_id)
-                    OR EXISTS (SELECT 1 FROM referral x WHERE x.alert_id = al.alert_id)) AS touched
+        rows = c.execute(text(f"""
+            SELECT al.alert_id, al.alert_code, al.engine_key, {TOUCHED_SQL} AS touched
             FROM alert al WHERE al.cell_id = :c AND al.monitoring_month >= :m"""),
             {"c": cell_id, "m": from_month}).all()
+        # "touched" includes being the target of a merge, so no MERGED alert is ever orphaned
         dels = [r.alert_id for r in rows if not r.touched]
         out["alerts_kept_touched"] = sum(1 for r in rows if r.touched)
         if dels:
             c.execute(text("DELETE FROM evidence_item WHERE alert_id = ANY(:a)"), {"a": dels})
             c.execute(text("DELETE FROM alert_candidate WHERE alert_id = ANY(:a)"), {"a": dels})
-            c.execute(text("UPDATE alert SET merged_into = NULL WHERE merged_into = ANY(:a)"), {"a": dels})
             for r in rows:
-                if not r.touched:
+                if r.alert_id in dels:
                     c.execute(text("""INSERT INTO audit_event(actor, actor_kind, entity, entity_id, action, before)
                                       VALUES (:act, 'PIPELINE', 'alert', :id, 'DELETE_RERUN', CAST(:b AS jsonb))"""),
                               {"act": ACTOR, "id": str(r.alert_id),
@@ -211,13 +245,17 @@ def _next_seq(c, cell_id: str, month: date) -> int:
 def write_alerts(c, geo: CellGeometry, tracks: list[Track], touched: list[int], month: date, cfg: ChangeConfig,
                  run_id: str | None) -> dict:
     """Plan alerts, upsert the touched candidates (with their post-planning state), persist alerts and links.
-    Touched (human-reviewed) alerts from earlier runs are re-linked, never duplicated."""
+
+    One alert follows one track. A NEW plan re-links only to a kept, human-touched, still-open alert: first by
+    ``track_key``, else by IoU with an alert whose own track is not live in this run (re-runs re-create tracks
+    with new keys). Untouched alerts are never re-linked, so two tracks cannot overwrite each other's alert
+    (QA M9). Resolved alerts are frozen (see module docstring)."""
     cell_id = geo.cell.cell_id
     plans, st = plan_alerts(tracks, touched, month, cfg, cell_id, start_seq=_next_seq(c, cell_id, month))
     cand_ids = upsert_candidates(c, geo, tracks, sorted(set(touched) | {p.track.tid for p in plans}), month,
                                  cfg.engine_key, run_id)
-    st["relinked_existing"] = 0
-    st["skipped_no_governing_id"] = 0
+    st.update(relinked_existing=0, skipped_no_governing_id=0, frozen_resolved=0, detached_regrowth=0)
+    live_keys = [t.key for t in tracks if t.alert_code]
     for pl in plans:
         t = pl.track
         a = geo.assets[t.asset_idx].info
@@ -226,22 +264,22 @@ def write_alerts(c, geo: CellGeometry, tracks: list[Track], touched: list[int], 
             continue
         wkb = _geom_wkb(geo, t.footprint)
         if pl.action == "NEW":
-            # a kept (human-touched) alert for the same tracked change / location → re-link instead of duplicating
-            ex = c.execute(text("""
-                SELECT alert_id, alert_code, status::text FROM alert
-                WHERE asset_id = CAST(:a AS uuid) AND (track_key = :tk OR ST_Intersects(geom,
-                      ST_GeomFromWKB(decode(:wkb,'hex'),4326)) AND
-                      ST_Area(ST_Intersection(geom, ST_GeomFromWKB(decode(:wkb,'hex'),4326))) /
-                      NULLIF(ST_Area(ST_Union(geom, ST_GeomFromWKB(decode(:wkb,'hex'),4326))),0) > :iou)
-                  AND status::text <> ALL(:closed)
-                ORDER BY created_at LIMIT 1"""),
+            ex = c.execute(text(f"""
+                SELECT al.alert_id, al.alert_code FROM alert al
+                WHERE al.asset_id = CAST(:a AS uuid) AND al.status::text <> ALL(:closed) AND {TOUCHED_SQL}
+                  AND (al.track_key = :tk OR (
+                       NOT (coalesce(al.track_key, '') = ANY(:live)) AND ST_Intersects(al.geom, ST_GeomFromWKB(decode(:wkb,'hex'),4326))
+                       AND ST_Area(ST_Intersection(al.geom, ST_GeomFromWKB(decode(:wkb,'hex'),4326))) /
+                           NULLIF(ST_Area(ST_Union(al.geom, ST_GeomFromWKB(decode(:wkb,'hex'),4326))),0) > :iou))
+                ORDER BY (al.track_key = :tk) DESC, al.created_at LIMIT 1"""),
                 {"a": a.asset_id, "tk": t.key, "wkb": wkb, "iou": float(cfg["persistence"]["match_iou"]),
-                 "closed": list(CLOSED_STATUSES)}).first()
+                 "closed": list(CLOSED_STATUSES), "live": [k for k in live_keys if k != t.key]}).first()
             if ex is not None:
                 t.alert_code = ex.alert_code
                 pl.action = "UPDATE"
                 st["relinked_existing"] += 1
                 st["alerts_new"] -= 1
+                live_keys.append(t.key)
         sev_label = SC.severity_label(t.severity, cfg["scoring"])
         params = {"code": t.alert_code, "asset": a.asset_id, "gb": a.governing_boundary_id, "wkb": wkb,
                   "area": t.area_m2, "ct": t.change_type, "zone": t.zone, "sl": sev_label, "sev": t.severity,
@@ -249,36 +287,57 @@ def write_alerts(c, geo: CellGeometry, tracks: list[Track], touched: list[int], 
                   "sum": summary_text(t, geo, pl.provisional), "dc": a.district_code, "mc": a.mandal_code,
                   "run": run_id, "ek": cfg.engine_key, "tk": t.key, "cell": cell_id, "cf": t.confirmed,
                   "ns": t.n_support, "ls": t.last_seen, "fc": t.from_class, "tc": t.to_class,
-                  "za": json.dumps(t.zone_areas), "cs": t.state,
+                  "za": json.dumps(t.zone_areas), "cs": t.state, "ins": t.inside_m2, "cur": t.current_area_m2,
                   "cov": round(geo.assets[t.asset_idx].coverage, 4)}
         if pl.action == "NEW":
             aid = c.execute(text("""
                 INSERT INTO alert (alert_code, asset_id, governing_boundary_id, geom, area_m2, change_type, zone,
                     severity_label, severity, confidence, monitoring_month, first_seen, provisional, summary,
                     district_code, mandal_code, run_id, engine_key, track_key, cell_id, confirmed, n_obs_supporting,
-                    last_seen, from_class, to_class, zone_areas, candidate_state, asset_coverage)
+                    last_seen, from_class, to_class, zone_areas, candidate_state, asset_coverage, inside_m2,
+                    current_area_m2)
                 VALUES (:code, CAST(:asset AS uuid), :gb, ST_Multi(ST_GeomFromWKB(decode(:wkb,'hex'),4326)), :area, :ct,
                     CAST(:zone AS zone_class), :sl, :sev, :conf, :mm, :fs, :prov, :sum, :dc, :mc, CAST(:run AS uuid),
-                    :ek, :tk, :cell, :cf, :ns, :ls, :fc, :tc, CAST(:za AS jsonb), :cs, :cov)
+                    :ek, :tk, :cell, :cf, :ns, :ls, :fc, :tc, CAST(:za AS jsonb), :cs, :cov, :ins, :cur)
                 RETURNING alert_id"""), params).scalar()
         else:
-            # governing_boundary_id and monitoring_month stay frozen at creation; geometry/scores follow the change
-            aid = c.execute(text("""
-                UPDATE alert SET geom = ST_Multi(ST_GeomFromWKB(decode(:wkb,'hex'),4326)), area_m2 = :area,
-                    change_type = :ct, zone = CAST(:zone AS zone_class), severity_label = :sl, severity = :sev,
-                    confidence = :conf, provisional = (provisional AND :prov), summary = :sum, run_id = CAST(:run AS uuid),
-                    confirmed = :cf, n_obs_supporting = :ns, last_seen = :ls, from_class = :fc, to_class = :tc,
-                    zone_areas = CAST(:za AS jsonb), candidate_state = :cs, asset_coverage = :cov, track_key = coalesce(track_key, :tk),
-                    updated_at = now()
-                WHERE alert_code = :code RETURNING alert_id"""), params).scalar()
+            cur = c.execute(text("SELECT alert_id, status::text AS status, area_m2 FROM alert WHERE alert_code = :code"),
+                            {"code": t.alert_code}).first()
+            if cur is None:
+                continue
+            aid = cur.alert_id
+            if cur.status in CLOSED_STATUSES:
+                # frozen: keep what was reviewed; link the candidate for provenance only
+                st["frozen_resolved"] += 1
+                if t.area_m2 >= REGROWTH_FACTOR * (cur.area_m2 or 0) and t.area_m2 - (cur.area_m2 or 0) >= REGROWTH_MIN_M2:
+                    t.alert_code, t.alert_month = None, None      # competes for a NEW alert next month
+                    if t.state == "ALERTED":
+                        t.state = "PERSISTENT"
+                    st["detached_regrowth"] += 1
+            else:
+                # governing_boundary_id and monitoring_month stay frozen at creation; geometry/scores follow the change
+                c.execute(text("""
+                    UPDATE alert SET geom = ST_Multi(ST_GeomFromWKB(decode(:wkb,'hex'),4326)), area_m2 = :area,
+                        change_type = :ct, zone = CAST(:zone AS zone_class), severity_label = :sl, severity = :sev,
+                        confidence = :conf, provisional = (provisional AND :prov), summary = :sum,
+                        run_id = CAST(:run AS uuid), confirmed = :cf, n_obs_supporting = :ns, last_seen = :ls,
+                        first_seen = least(first_seen, :fs), from_class = :fc, to_class = :tc,
+                        zone_areas = CAST(:za AS jsonb), candidate_state = :cs, asset_coverage = :cov, track_key = :tk,
+                        inside_m2 = :ins, current_area_m2 = :cur, updated_at = now()
+                    WHERE alert_code = :code"""), params)
         if aid is not None and t.tid in cand_ids:
             c.execute(text("INSERT INTO alert_candidate (alert_id, candidate_id) VALUES (:a, :c) ON CONFLICT DO NOTHING"),
                       {"a": aid, "c": cand_ids[t.tid]})
-    # reverted alerted tracks: mirror candidate state on the alert (FP proxy; status itself is the API's)
+    # reverted tracks: mirror the state on THEIR OWN alert only (FP proxy; status itself is the API's), with a
+    # summary that no longer claims the change is present. Resolved alerts keep their reviewed summary.
+    tset = set(touched)
     for t in tracks:
-        if t.alert_code and t.state == "TRANSIENT" and t.tid in set(touched):
-            c.execute(text("UPDATE alert SET candidate_state = 'TRANSIENT', updated_at = now() WHERE alert_code = :c"),
-                      {"c": t.alert_code})
+        if t.alert_code and t.state == "TRANSIENT" and t.tid in tset:
+            c.execute(text("""UPDATE alert SET candidate_state = 'TRANSIENT', updated_at = now(),
+                                  summary = CASE WHEN status::text = ANY(:closed) THEN summary ELSE :sum END
+                              WHERE alert_code = :c AND coalesce(track_key, :tk) = :tk"""),
+                      {"c": t.alert_code, "tk": t.key, "closed": list(CLOSED_STATUSES),
+                       "sum": summary_text(t, geo, False)})
     return st
 
 

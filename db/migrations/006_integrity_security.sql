@@ -169,3 +169,12 @@ CREATE TABLE IF NOT EXISTS revoked_session (
   revoked_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS revoked_session_exp_idx ON revoked_session (expires_at);
+
+-- ---------------------------------------------------------------- 5. alert extent columns (QA B2)
+-- inside_m2: change area inside the governing boundary interior (zone_areas.INSIDE_GOVERNING); area_m2 stays the
+-- cumulative footprint; current_area_m2 is the latest month's extent. Backfilled from zone_areas for old rows.
+ALTER TABLE alert ADD COLUMN IF NOT EXISTS inside_m2 double precision;
+ALTER TABLE alert ADD COLUMN IF NOT EXISTS current_area_m2 double precision;
+UPDATE alert SET inside_m2 = coalesce((zone_areas->>'INSIDE_GOVERNING')::double precision, 0)
+ WHERE inside_m2 IS NULL AND zone_areas IS NOT NULL;
+CREATE INDEX IF NOT EXISTS alert_candidate_state_idx ON alert (candidate_state);

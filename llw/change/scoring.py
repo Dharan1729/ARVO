@@ -16,18 +16,35 @@ def zone_areas(zone_codes: np.ndarray, px_m2: float = PIXEL_M2) -> dict[str, flo
     return {ZONE_NAME[z]: float(cnt[z] * px_m2) for z in (Z_GOV, Z_BAND, Z_BUF, Z_OUTER) if cnt[z]}
 
 
-def zone_label(areas: dict[str, float], min_area_m2: float) -> str:
-    """First zone (by legal importance) holding ≥ min_area_m2; else the largest zone; else OUTSIDE.
+ZONE_ORDER = ("INSIDE_GOVERNING", "BOUNDARY_UNCERTAIN", "INSIDE_BUFFER", "ADJACENT_OUTER")
 
-    Order: INSIDE_GOVERNING (interior, outside the uncertainty band) → BOUNDARY_UNCERTAIN → INSIDE_BUFFER →
-    ADJACENT_OUTER. A polygon that only touches the governing interior with a sliver therefore does not get
-    'inside' status; one mostly in the ±band is reported as boundary-uncertain."""
-    for z in ("INSIDE_GOVERNING", "BOUNDARY_UNCERTAIN", "INSIDE_BUFFER", "ADJACENT_OUTER"):
-        if areas.get(z, 0.0) >= min_area_m2:
-            return z
-    if areas:
-        return max(areas.items(), key=lambda kv: kv[1])[0]
-    return "OUTSIDE"
+
+def zone_label(areas: dict[str, float], min_area_m2: float = 0.0) -> str:
+    """Primary zone = the zone holding the LARGEST share of the polygon; ties go to the legally more important
+    zone (INSIDE_GOVERNING → BOUNDARY_UNCERTAIN → INSIDE_BUFFER → ADJACENT_OUTER); OUTSIDE when empty.
+
+    Zones holding less than ``min_area_m2`` are ignored unless no zone reaches it (noise filter). The label says
+    where most of the change is; how much lies inside the governing boundary is reported separately
+    (:func:`inside_m2`) and drives severity through :func:`weighted_area`. (Before 2026-12 the first zone with
+    ≥ 200 m² won, so a 5 ha polygon with 0.4 ha inside the lake was labelled "inside governing" — QA B2.)"""
+    cand = {z: a for z, a in areas.items() if z in ZONE_ORDER and a > 0}
+    if not cand:
+        return "OUTSIDE"
+    big = {z: a for z, a in cand.items() if a >= min_area_m2} or cand
+    return max(big.items(), key=lambda kv: (kv[1], -ZONE_ORDER.index(kv[0])))[0]
+
+
+def inside_m2(areas: dict[str, float]) -> float:
+    """Area inside the governing boundary interior (excludes the ± uncertainty band)."""
+    return float(areas.get("INSIDE_GOVERNING", 0.0))
+
+
+def weighted_area(areas: dict[str, float], sc: dict) -> float:
+    """Σ zone_weight × zone area: the protected-area equivalent of a polygon (inside counts fully, the outer ring
+    at its weight). Used for severity and ranking so a mostly-outside polygon cannot outrank a smaller one that
+    is wholly inside the lake."""
+    zw = sc["zone_weight"]
+    return float(sum(float(zw.get(z, 0.0)) * a for z, a in areas.items()))
 
 
 def area_factor(area_m2: float, mmu_m2: float, sat_m2: float) -> float:
@@ -43,9 +60,18 @@ def persistence_factor(state: str, confirmed: bool) -> float:
 
 
 def severity(zone: str, change_type: str, area_m2: float, priority: int, state: str, confirmed: bool,
-             sc: dict, mmu_m2: float) -> float:
-    """severity = zone_w × type_w × (floor + (1−floor)·(0.5·area + 0.3·priority + 0.2·persistence)) ∈ [0,1]."""
+             sc: dict, mmu_m2: float, zone_areas: dict[str, float] | None = None) -> float:
+    """severity = zone_w × type_w × (floor + (1−floor)·(0.5·area + 0.3·priority + 0.2·persistence)) ∈ [0,1].
+
+    With ``zone_areas`` (the engine always passes them): zone_w is the area-weighted mean zone weight and the
+    area factor uses :func:`weighted_area`, so only the part of the change inside the protected zones counts.
+    Without them (legacy callers) the primary zone's weight and the whole area are used."""
     zw = float(sc["zone_weight"].get(zone, 0.0))
+    if zone_areas:
+        tot = sum(zone_areas.values())
+        wa = weighted_area(zone_areas, sc)
+        zw = wa / tot if tot > 0 else 0.0
+        area_m2 = wa
     tw = float(sc["type_weight"].get(change_type, 0.5))
     levels = int(sc["priority_levels"])
     pf = float(np.clip((levels - int(priority or levels)) / max(levels - 1, 1), 0, 1))   # 1 → 1.0, 5 → 0.0
