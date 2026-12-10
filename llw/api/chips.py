@@ -161,7 +161,10 @@ def render_chip(asset_code: str, date: str, product: str, alert_code: str | None
     if src_path is None:
         raise ChipError(f"no {product} raster for {asset_code} on {date}")
 
-    key = hashlib.sha1(json.dumps([asset_code, date, product, alert_code, str(src_path), src_path.stat().st_mtime,
+    # key on the RESOLVED alert only: an unknown / foreign ?alert= value renders (and caches) the same chip as no
+    # alert, so arbitrary query strings cannot fill the disk (security review 11)
+    resolved_alert = alert_code if any(style == "alert" for style, _ in ctx.overlays) else None
+    key = hashlib.sha1(json.dumps([asset_code, date, product, resolved_alert, str(src_path), src_path.stat().st_mtime,
                                    ctx.overlays, ctx.extent], default=str).encode()).hexdigest()[:16]
     cache = api_settings().cache_dir / "chips" / asset_code / f"{date}_{product}_{key}.png"
     if cache.exists():

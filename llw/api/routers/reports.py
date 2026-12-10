@@ -33,17 +33,21 @@ def monthly_report(user: Principal, month: str, district: str | None = None) -> 
         SELECT al.alert_code, a.asset_code, a.primary_name AS asset_name, coalesce(a.district_name, al.district_code) AS district,
                a.mandal_name AS mandal, upper(al.severity_label) AS severity_label, al.severity, al.confidence,
                round(al.area_m2::numeric, 1)::float AS area_m2, al.change_type, al.zone::text AS zone,
-               al.status::text AS status, al.first_seen::text AS first_seen, al.provisional
+               al.status::text AS status, al.first_seen::text AS first_seen, al.provisional,
+               al.candidate_state, coalesce(al.candidate_state = 'TRANSIENT', false) AS reverted,
+               round(coalesce(al.inside_m2, (al.zone_areas->>'INSIDE_GOVERNING')::double precision, 0)::numeric, 1)::float
+                 AS inside_m2
         FROM alert al JOIN asset a ON a.asset_id = al.asset_id
         WHERE {asc}{dc} AND al.monitoring_month = :m
-        ORDER BY CASE upper(al.severity_label) WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 WHEN 'LOW' THEN 2 ELSE 3 END,
+        ORDER BY coalesce(al.candidate_state = 'TRANSIENT', false), CASE upper(al.severity_label) WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 WHEN 'LOW' THEN 2 ELSE 3 END,
                  al.severity DESC NULLS LAST""", ap)
     changes = rows(f"""
         SELECT al.alert_code, a.asset_code, t.from_status::text AS from_status, t.to_status::text AS to_status,
                t.reason_code, t.actor, t.at
         FROM alert_transition t JOIN alert al ON al.alert_id = t.alert_id JOIN asset a ON a.asset_id = al.asset_id
         WHERE {asc}{dc} AND t.at >= :m AND t.at < :n ORDER BY t.at""", ap)
-    closed = [c for c in changes if c["to_status"] == "CLOSED"]
+    # one row per alert closed this month (a reopen-then-close counts once, at its latest closure)
+    closed = list({c["alert_code"]: c for c in changes if c["to_status"] == "CLOSED"}.values())
     ssc, sp = asset_scope(user)
     sp = {**sp, "m": m, "n": nxt, "vf": settings().min_valid_fraction}
     sdc = _district_clause(None, district, sp)
@@ -67,6 +71,7 @@ def monthly_report(user: Principal, month: str, district: str | None = None) -> 
         "month": month, "district": district or "ALL (within your jurisdiction)",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "generated_by": user.username,
         "summary": {"new_alerts": len(new_alerts), "new_alerts_by_severity": by_sev,
+                    "new_alerts_reverted": sum(1 for a in new_alerts if a["reverted"]),
                     "status_changes": len(changes), "status_changes_by_target": by_to, "closed_cases": len(closed),
                     "assets_without_usable_observation": len(no_obs),
                     "coverage": coverage(user, m, district)},

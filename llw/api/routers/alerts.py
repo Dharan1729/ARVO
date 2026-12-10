@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import json
 import uuid
 from pathlib import Path
@@ -23,19 +24,31 @@ router = APIRouter(tags=["alerts"])
 
 SEVERITY_RANK_SQL = ("CASE upper(al.severity_label) WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 WHEN 'LOW' THEN 2 "
                      "WHEN 'INFO' THEN 3 ELSE 4 END")
+REVERTED_SQL = "(al.candidate_state = 'TRANSIENT')"
+INSIDE_SQL = "coalesce(al.inside_m2, (al.zone_areas->>'INSIDE_GOVERNING')::double precision, 0)"
 _SORTS = {
-    "severity": f"{SEVERITY_RANK_SQL}, al.severity DESC NULLS LAST, al.confidence DESC NULLS LAST, al.alert_code",
-    "newest": "al.created_at DESC, al.alert_code",
-    "oldest": "al.created_at ASC, al.alert_code",
-    "area": "al.area_m2 DESC NULLS LAST, al.alert_code",
+    # reverted (TRANSIENT) alerts sort after every live alert (QA B3)
+    "severity": f"{REVERTED_SQL} NULLS FIRST, {SEVERITY_RANK_SQL}, al.severity DESC NULLS LAST, "
+                f"al.confidence DESC NULLS LAST, al.alert_code",
+    "newest": "coalesce(al.first_seen, al.monitoring_month) DESC, al.alert_code",
+    "oldest": "coalesce(al.first_seen, al.monitoring_month) ASC, al.alert_code",
+    "area": f"{INSIDE_SQL} DESC, al.area_m2 DESC NULLS LAST, al.alert_code",     # area inside the boundary first
     "confidence": "al.confidence DESC NULLS LAST, al.alert_code",
 }
 
 
 def alert_filters(user: Principal, status=None, severity=None, district=None, mandal=None, month=None, asset=None,
-                  zone=None, q=None, bbox=None, open_only=None, assignee=None, code=None) -> tuple[str, dict]:
+                  zone=None, q=None, bbox=None, open_only=None, assignee=None, code=None, reverted=None,
+                  change_type=None) -> tuple[str, dict]:
     sc, params = alert_scope(user)
     where = [sc]
+    if reverted == "hide":
+        where.append(f"NOT coalesce({REVERTED_SQL}, false)")
+    elif reverted == "only":
+        where.append(REVERTED_SQL)
+    if change_type:
+        where.append("al.change_type = ANY(:ctypes)")
+        params["ctypes"] = csv_list(change_type)
     if code:
         where.append("al.alert_code = :code")
         params["code"] = code
@@ -66,7 +79,8 @@ def alert_filters(user: Principal, status=None, severity=None, district=None, ma
         where.append("al.assignee = :assignee")
         params["assignee"] = assignee
     if q:
-        where.append("(al.alert_code ILIKE :q OR a.asset_code ILIKE :q OR a.primary_name ILIKE :q OR a.name_te ILIKE :q)")
+        where.append("(al.alert_code ILIKE :q OR a.asset_code ILIKE :q OR a.primary_name ILIKE :q OR a.name_te ILIKE :q"
+                     " OR EXISTS (SELECT 1 FROM asset_identifier ai WHERE ai.asset_id = a.asset_id AND ai.value ILIKE :q))")
         params["q"] = f"%{q.strip()}%"
     if bbox:
         where.append("ST_Intersects(al.geom, ST_MakeEnvelope(:bx0,:by0,:bx1,:by1,4326))")
@@ -76,7 +90,12 @@ def alert_filters(user: Principal, status=None, severity=None, district=None, ma
 
 def list_alerts(user: Principal, page: Page, fmt: str = "json", sort: str = "severity", **filters) -> dict:
     where, params = alert_filters(user, **filters)
-    geom = ", ST_AsGeoJSON(al.geom, 6)::json AS geometry" if fmt == "geojson" else ""
+    if fmt == "geojson":
+        geom = ", ST_AsGeoJSON(al.geom, 6)::json AS geometry"
+    elif fmt == "centroids":     # light map payload: one point per alert (QA M2)
+        geom = ", ST_AsGeoJSON(ST_PointOnSurface(al.geom), 6)::json AS geometry"
+    else:
+        geom = ""
     base = f"FROM alert al JOIN asset a ON a.asset_id = al.asset_id WHERE {where}"
     total = row(f"SELECT count(*) AS n {base}", params)["n"]
     items = rows(f"""
@@ -84,7 +103,9 @@ def list_alerts(user: Principal, page: Page, fmt: str = "json", sort: str = "sev
                al.confidence, round(al.area_m2::numeric, 1)::float AS area_m2, al.change_type, al.zone::text AS zone,
                al.monitoring_month::text AS monitoring_month, al.first_seen::text AS first_seen, al.provisional,
                al.assignee, al.due_at, al.created_at, al.updated_at,
-               (now()::date - al.created_at::date) AS age_days,
+               al.candidate_state, coalesce({REVERTED_SQL}, false) AS reverted,
+               round({INSIDE_SQL}::numeric, 1)::float AS inside_m2,
+               (now()::date - coalesce(al.first_seen, al.monitoring_month, al.created_at::date)) AS age_days,
                a.asset_code, a.primary_name AS asset_name, a.kind::text AS asset_kind,
                coalesce(a.district_name, al.district_code, a.district_code) AS district,
                coalesce(a.mandal_name, al.mandal_code, a.mandal_code) AS mandal,
@@ -92,7 +113,7 @@ def list_alerts(user: Principal, page: Page, fmt: str = "json", sort: str = "sev
                {geom}
         {base} ORDER BY {_SORTS.get(sort, _SORTS['severity'])} LIMIT :lim OFFSET :off""",
         {**params, "lim": page.limit, "off": page.offset})
-    if fmt == "geojson":
+    if fmt in ("geojson", "centroids"):
         return feature_collection(items, id_key="alert_code",
                                   extra={"numberMatched": total, "numberReturned": len(items)})
     return {"total": total, "limit": page.limit, "offset": page.offset, "items": items}
@@ -106,13 +127,21 @@ def get_alerts(
     month: str | None = Query(None, description="Monitoring month YYYY-MM"),
     asset: str | None = None, zone: str | None = None, assignee: str | None = None,
     q: str | None = None, bbox: str | None = None, open_only: bool = False,
+    reverted: Literal["include", "hide", "only"] = Query("include", description="Reverted (TRANSIENT) alerts"),
+    change_type: str | None = Query(None, description="FILL,BUILT,AGRI_INGRESS,WATER_LOSS"),
     sort: Literal["severity", "newest", "oldest", "area", "confidence"] = "severity",
-    format: Literal["json", "geojson"] = "json",
-    page: Page = Depends(), user: Principal = Depends(current_user),
+    format: Literal["json", "geojson", "centroids"] = Query("json", description="centroids: one point per alert (map)"),
+    limit: int = Query(50, ge=1, le=20000, description="≤ 1000, except format=centroids (≤ 20000)"),
+    offset: int = Query(0, ge=0),
+    user: Principal = Depends(current_user),
 ):
+    # the map asks for every open alert as points (~70 B each); polygons and JSON pages stay capped at 1000
+    if format != "centroids" and limit > 1000:
+        raise HTTPException(422, "limit must be ≤ 1000 (use format=centroids for the full map)")
+    page = Page(limit=limit, offset=offset)
     return list_alerts(user, page, format, sort, status=status, severity=severity, district=district, mandal=mandal,
                        month=month, asset=asset, zone=zone, q=q, bbox=parse_bbox(bbox), open_only=open_only,
-                       assignee=assignee)
+                       assignee=assignee, reverted=reverted, change_type=change_type)
 
 
 @router.get("/alerts/lifecycle", summary="Alert state machine: allowed transitions, roles, reason codes")
@@ -214,6 +243,21 @@ def alert_package(code: str, user: Principal) -> dict:
                m.model_version_id::text AS model_version_id
         FROM pipeline_run r LEFT JOIN model_version m ON m.model_version_id = r.model_version_id
         WHERE r.run_id::text = ANY(:ids)""", {"ids": run_ids})
+    # QA M8: the segmentation model(s) behind an ML-mode alert — from the run itself, else from the land-state
+    # products of the alert's cell over the observations that supported it
+    models = rows("""
+        SELECT m.model_version_id::text, m.name, m.task, m.architecture, m.artifact_sha256, m.training_data_snapshot,
+               m.approved_by, m.approved_at, m.created_at, count(cp.*) AS n_products,
+               min(cp.obs_date)::text AS first_product, max(cp.obs_date)::text AS last_product
+        FROM model_version m
+        LEFT JOIN cell_product cp ON cp.model_version_id = m.model_version_id AND cp.cell_id = :cell
+             AND cp.product = 'landstate' AND (cardinality(CAST(:sup AS date[])) = 0 OR cp.obs_date = ANY(CAST(:sup AS date[])))
+        WHERE m.model_version_id IN (SELECT model_version_id FROM pipeline_run WHERE run_id::text = ANY(:ids))
+           OR (:ml AND EXISTS (SELECT 1 FROM cell_product x WHERE x.model_version_id = m.model_version_id
+                               AND x.cell_id = :cell AND x.product = 'landstate'))
+        GROUP BY m.model_version_id ORDER BY count(cp.*) DESC""",
+        {"ids": run_ids, "cell": al.get("cell_id"), "sup": supp,
+         "ml": bool((al.get("engine_key") or "").startswith("ml-"))})
     merged_into = row("SELECT alert_code FROM alert WHERE alert_id = :m", {"m": al["merged_into"]}) \
         if al["merged_into"] else None
     return {
@@ -225,6 +269,9 @@ def alert_package(code: str, user: Principal) -> dict:
         "from_class": al.get("from_class"), "to_class": al.get("to_class"), "confirmed": al.get("confirmed"),
         "candidate_state": al.get("candidate_state"),
         "reverted": al.get("candidate_state") == "TRANSIENT",
+        "inside_m2": al.get("inside_m2") if al.get("inside_m2") is not None else
+                     (al.get("zone_areas") or {}).get("INSIDE_GOVERNING"),
+        "current_area_m2": al.get("current_area_m2"),
         "assignee": al["assignee"], "due_at": al["due_at"], "created_at": al["created_at"],
         "updated_at": al["updated_at"], "merged_into": merged_into["alert_code"] if merged_into else None,
         "geometry": geo["geometry"], "centroid": {"lon": geo["lon"], "lat": geo["lat"]},
@@ -238,7 +285,8 @@ def alert_package(code: str, user: Principal) -> dict:
         "buffer_boundary": _boundary(buf["boundary_id"]) if buf else None,
         "candidates": cands, "evidence": [e for e in evidence if e["kind"] != "FIELD_PHOTO"],
         "transitions": transitions, "reviews": reviews, "inspections": inspections, "referrals": referrals,
-        "provenance": {"runs": runs, "alert_run_id": str(al["run_id"]) if al["run_id"] else None},
+        "provenance": {"runs": runs, "alert_run_id": str(al["run_id"]) if al["run_id"] else None,
+                       "engine_key": al.get("engine_key"), "track_key": al.get("track_key"), "models": models},
         "allowed_transitions": [{"to": r.to, "requires_reason": r.requires_reason, "label": r.label}
                                 for r in lifecycle.allowed_for(al["status"], user.roles)],
         "disclaimer": DISCLAIMER,
@@ -408,12 +456,43 @@ def post_review(code: str, body: ReviewIn,
 
 
 # ---------------------------------------------------------------- field inspection
-_IMG_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic"}
+_IMG_FORMATS = {"JPEG": ("image/jpeg", ".jpg"), "PNG": ("image/png", ".png"), "WEBP": ("image/webp", ".webp")}
+MAX_PHOTOS = 12
+MAX_PIXELS = 40_000_000           # ~40 MP; larger images (or decompression bombs) are refused
+
+
+def _validated_photo(name: str | None, data: bytes) -> tuple[bytes, str, str, dict]:
+    """Decode with Pillow (the bytes must really be a JPEG/PNG/WebP image, whatever the Content-Type says), then
+    re-encode: strips any trailing payload / polyglot content. EXIF (GPS, capture time) is kept for JPEG."""
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            fmt = im.format
+            if fmt not in _IMG_FORMATS:
+                raise HTTPException(415, f"{name}: unsupported image format {fmt} (JPEG, PNG or WebP)")
+            if im.width * im.height > MAX_PIXELS:
+                raise HTTPException(413, f"{name}: image larger than {MAX_PIXELS // 1_000_000} MP")
+            im.load()
+            exif = im.info.get("exif")
+            meta = {"width": im.width, "height": im.height, "format": fmt}
+            out = io.BytesIO()
+            if fmt == "JPEG":
+                im.convert("RGB").save(out, "JPEG", quality=92, **({"exif": exif} if exif else {}))
+            elif fmt == "PNG":
+                im.save(out, "PNG", optimize=True)
+            else:
+                im.save(out, "WEBP", quality=92)
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as e:
+        raise HTTPException(415, f"{name}: not a valid image") from e
+    ct, ext = _IMG_FORMATS[fmt]
+    return out.getvalue(), ct, ext, meta
 
 
 @router.post("/alerts/{code}/inspection", status_code=201,
              summary="Field inspection with geotagged photos (multipart). Flags capture > 100 m from alert centroid")
-async def post_inspection(
+def post_inspection(
     code: str,
     lon: float = Form(..., ge=-180, le=180), lat: float = Form(..., ge=-90, le=90),
     visited_at: dt.datetime | None = Form(None), finding: str | None = Form(None, max_length=60),
@@ -421,12 +500,17 @@ async def post_inspection(
     photos: list[UploadFile] = File(default_factory=list),
     user: Principal = Depends(require_roles("FIELD_INSPECTOR", "MONITORING_OFFICER")),
 ):
+    # plain def (not async): DB and file IO run in the threadpool instead of blocking the event loop
     s = api_settings()
     try:
         checklist_obj = json.loads(checklist) if checklist else None
     except json.JSONDecodeError as e:
         raise HTTPException(422, "checklist must be JSON") from e
+    if len(photos) > MAX_PHOTOS:
+        raise HTTPException(413, f"at most {MAX_PHOTOS} photos per inspection")
     al = get_visible_alert(code, user)
+    if al["status"] in lifecycle.RESOLVED:
+        raise HTTPException(409, f"alert is {al['status']}; reopen it before recording an inspection")
     dist = row("""SELECT ST_Distance(ST_SetSRID(ST_MakePoint(:x,:y),4326)::geography,
                                      ST_Centroid(geom)::geography) AS d_centroid,
                          ST_Distance(ST_SetSRID(ST_MakePoint(:x,:y),4326)::geography, geom::geography) AS d_polygon
@@ -435,13 +519,13 @@ async def post_inspection(
     # read & validate all photos before writing anything
     blobs = []
     for f in photos:
-        ext = _IMG_TYPES.get((f.content_type or "").lower())
-        if not ext:
-            raise HTTPException(415, f"{f.filename}: unsupported type {f.content_type}")
-        data = await f.read(s.max_upload_mb * 1024 * 1024 + 1)
-        if len(data) > s.max_upload_mb * 1024 * 1024:
+        raw = f.file.read(s.max_upload_mb * 1024 * 1024 + 1)
+        if len(raw) > s.max_upload_mb * 1024 * 1024:
             raise HTTPException(413, f"{f.filename}: larger than {s.max_upload_mb} MB")
-        blobs.append((f, ext, data, hashlib.sha256(data).hexdigest()))
+        data, ctype, ext, imeta = _validated_photo(f.filename, raw)
+        blobs.append((f, ext, data, hashlib.sha256(data).hexdigest(),
+                      {**imeta, "content_type": ctype, "declared_content_type": f.content_type,
+                       "original_sha256": hashlib.sha256(raw).hexdigest(), "original_bytes": len(raw)}))
     insp_id = str(uuid.uuid4())
     field_dir = s.evidence_dir / code / "field"
     received = dt.datetime.now(dt.timezone.utc)
@@ -456,14 +540,15 @@ async def post_inspection(
                        "x": lon, "y": lat, "cl": json.dumps(checklist_obj) if checklist_obj is not None else None,
                        "f": finding, "n": notes})
             items = []
-            for f, ext, data, sha in blobs:
+            for f, ext, data, sha, imeta in blobs:
                 field_dir.mkdir(parents=True, exist_ok=True)
-                path = field_dir / f"{sha[:16]}{ext}"
+                # one file per inspection: a rolled-back upload never deletes a file another inspection references
+                path = field_dir / f"{insp_id[:8]}_{sha[:16]}{ext}"
                 if not path.exists():
                     path.write_bytes(data)
                     written.append(path)
                 rel = path.relative_to(s.data_dir).as_posix()
-                meta = {"original_filename": f.filename, "content_type": f.content_type, "bytes": len(data),
+                meta = {"original_filename": f.filename, **imeta, "bytes": len(data),
                         "server_received_at": received.isoformat(), "distance_to_centroid_m": round(dist["d_centroid"], 1),
                         "distance_to_polygon_m": round(dist["d_polygon"], 1), "far_from_alert": far,
                         "max_distance_m": s.field_photo_max_distance_m}

@@ -215,3 +215,104 @@ def test_jurisdiction_resolves_to_codes_not_names(api):
     assert p.jur_districts == ["demo-ds"] and not p.jur_names
     sc, params = p.scope_clause("x.dc", "x.dn", "x.mc", "x.mn")
     assert "x.dn" not in sc and "x.mn" not in sc and params == {"_jd": ["demo-ds"]}
+
+
+# ---------------------------------------------------------------- reverted alerts (QA B3), map payload (M2), M8
+def test_reverted_alerts_flagged_filtered_and_down_ranked(api):
+    with _db().begin() as c:
+        c.execute(text("UPDATE alert SET candidate_state = 'TRANSIENT' WHERE alert_code = 'DEMO-ALT-0004'"))
+    h = login(api, "senior")
+    items = api.get("/alerts", params={"sort": "severity", "limit": 50}, headers=h).json()["items"]
+    row = next(i for i in items if i["alert_code"] == "DEMO-ALT-0004")
+    assert row["reverted"] is True and row["candidate_state"] == "TRANSIENT" and "inside_m2" in row
+    assert items[-1]["alert_code"] == "DEMO-ALT-0004"                     # High but reverted → after live alerts
+    hide = {i["alert_code"] for i in api.get("/alerts", params={"reverted": "hide"}, headers=h).json()["items"]}
+    only = {i["alert_code"] for i in api.get("/alerts", params={"reverted": "only"}, headers=h).json()["items"]}
+    assert "DEMO-ALT-0004" not in hide and only == {"DEMO-ALT-0004"}
+    ov = api.get("/stats/overview", headers=h).json()["alerts"]
+    assert ov["open_reverted"] == 1
+    total_open = sum(r["n"] for r in ov["by_status"] if r["status"] not in ("DISMISSED", "MERGED", "CLOSED",
+                                                                              "NO_ENCROACHMENT", "AUTHORISED_WORK"))
+    assert ov["open"] == total_open - 1
+    pkg = api.get("/alerts/DEMO-ALT-0004", headers=h).json()
+    assert pkg["reverted"] is True
+    r = api.get("/alerts/DEMO-ALT-0004/dossier.pdf", headers=login(api, "officer"))
+    assert r.status_code == 200
+    with _db().begin() as c:
+        c.execute(text("UPDATE alert SET candidate_state = NULL WHERE alert_code = 'DEMO-ALT-0004'"))
+
+
+def test_map_centroids_beyond_1000_and_cap_for_polygons(api):
+    h = login(api, "senior")
+    fc = api.get("/alerts", params={"format": "centroids", "limit": 5000, "open_only": True}, headers=h).json()
+    assert fc["type"] == "FeatureCollection" and fc["numberMatched"] == fc["numberReturned"]
+    assert all(f["geometry"]["type"] == "Point" for f in fc["features"])
+    assert api.get("/alerts", params={"format": "geojson", "limit": 5000}, headers=h).status_code == 422
+    assert api.get("/alerts", params={"limit": 1001}, headers=h).status_code == 422
+
+
+def test_provenance_lists_model_versions(api):
+    pkg = api.get("/alerts/DEMO-ALT-0001", headers=login(api, "senior")).json()
+    assert "models" in pkg["provenance"] and isinstance(pkg["provenance"]["models"], list)
+
+
+# ---------------------------------------------------------------- remaining security items
+def test_dossier_verify_outside_jurisdiction_is_minimal(api):
+    r = api.get("/alerts/DEMO-ALT-0001/dossier.pdf", headers=login(api, "officer"))     # DEMO North
+    code = r.headers["X-Verification-Code"]
+    full = api.get(f"/dossiers/verify/{code}", headers=login(api, "officer")).json()
+    assert full["valid"] and full["alert_code"] == "DEMO-ALT-0001" and full["generated_by"] == "officer"
+    mini = api.get(f"/dossiers/verify/{code}", headers=login(api, "officer2")).json()   # DEMO South only
+    assert mini == {"verification_code": code, "valid": True, "pdf_sha256": full["pdf_sha256"]}
+
+
+def test_chip_cache_keyed_on_resolved_alert_only(api):
+    from llw.api.settings import api_settings
+    h = login(api, "officer")
+    cache = api_settings().cache_dir / "chips" / "DEMO-0001"
+    assert api.get("/assets/DEMO-0001/observations/2026-10-21/chip.png", headers=h).status_code == 200
+    before = set(cache.glob("*.png"))
+    for junk in ("nope-1", "nope-2", "nope-3"):
+        r = api.get("/assets/DEMO-0001/observations/2026-10-21/chip.png", params={"alert": junk}, headers=h)
+        assert r.status_code == 200
+    assert set(cache.glob("*.png")) == before            # unknown alert codes reuse the plain chip's cache entry
+
+
+def test_ogc_links_not_double_prefixed():
+    from fastapi.testclient import TestClient
+    from llw.api.testing import isolated_env, login as _login
+    with isolated_env():
+        from llw.api.main import create_app
+        with TestClient(create_app(), root_path="/api") as c:
+            h = _login(c, "officer")
+            links = c.get("/ogc/collections", headers=h).json()["collections"][0]["links"]
+            assert all("/api/api/" not in l["href"] and "/api/ogc/" in l["href"] for l in links), links
+
+
+def test_source_link_cannot_be_redecided_silently(api):
+    analyst = login(api, "analyst")
+    link = next(l for code in ("DEMO-0003", "DEMO-0002", "DEMO-0004")
+                for l in api.get(f"/assets/{code}", headers=analyst).json()["source_links"] if l["decision"] == "PROPOSED")
+    owner = next(code for code in ("DEMO-0003", "DEMO-0002", "DEMO-0004")
+                 if any(l["source_record_id"] == link["source_record_id"]
+                        for l in api.get(f"/assets/{code}", headers=analyst).json()["source_links"]))
+    path = f"/assets/{owner}/source-links/{link['source_record_id']}/decision"
+    assert api.post(path, json={"decision": "ACCEPTED"}, headers=analyst).status_code == 200
+    r = api.post(path, json={"decision": "REJECTED"}, headers=analyst)
+    assert r.status_code == 409
+    admin = login(api, "admin")
+    assert api.post(path, json={"decision": "REJECTED"}, headers=admin).status_code == 422          # needs comment
+    assert api.post(path, json={"decision": "REJECTED", "comment": "wrong kunta"}, headers=admin).status_code == 200
+
+
+def test_inspection_photo_cap_and_closed_alert(api):
+    import io
+    from llw.api.routers.alerts import MAX_PHOTOS
+    insp = login(api, "inspector")
+    files = [("photos", (f"p{i}.jpg", io.BytesIO(b"x"), "image/jpeg")) for i in range(MAX_PHOTOS + 1)]
+    r = api.post("/alerts/DEMO-ALT-0006/inspection", headers=insp, data={"lon": "78.3", "lat": "17.5"}, files=files)
+    assert r.status_code == 413
+    with _db().begin() as c:
+        c.execute(text("UPDATE alert SET status = 'CLOSED' WHERE alert_code = 'DEMO-ALT-0005'"))
+    r = api.post("/alerts/DEMO-ALT-0005/inspection", headers=insp, data={"lon": "78.3", "lat": "17.5"})
+    assert r.status_code == 409

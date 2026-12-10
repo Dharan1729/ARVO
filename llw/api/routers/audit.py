@@ -147,10 +147,18 @@ def get_verify(user: Principal = Depends(_AUDITORS)):
 
 @router.get("/dossiers/verify/{code}", summary="Resolve a dossier verification code (SA-7)")
 def verify_dossier(code: str, user: Principal = Depends(current_user)):
+    """Anyone signed in can check that a code is genuine and compare the PDF's SHA-256; the alert, author and
+    status are disclosed only to callers whose jurisdiction covers the alert (security review 10)."""
+    from llw.api.common import get_visible_alert
     r = row("""SELECT at, actor, entity_id AS alert_code, after FROM audit_event
                WHERE entity = 'alert_dossier' AND after->>'verification_code' = :c ORDER BY event_id LIMIT 1""",
             {"c": code.upper()})
     if not r:
         raise HTTPException(404, "unknown verification code")
-    return {"verification_code": code.upper(), "alert_code": r["alert_code"], "generated_at": r["at"],
-            "generated_by": r["actor"], "pdf_sha256": r["after"].get("sha256"), "status_at_export": r["after"].get("status")}
+    out = {"verification_code": code.upper(), "valid": True, "pdf_sha256": r["after"].get("sha256")}
+    try:
+        get_visible_alert(r["alert_code"], user)
+    except HTTPException:
+        return out
+    return {**out, "alert_code": r["alert_code"], "generated_at": r["at"], "generated_by": r["actor"],
+            "status_at_export": r["after"].get("status")}

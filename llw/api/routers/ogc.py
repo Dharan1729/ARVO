@@ -29,7 +29,8 @@ CONFORMANCE = ["http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",
 
 
 def _base(request: Request) -> str:
-    return str(request.base_url).rstrip("/") + request.scope.get("root_path", "")
+    # Starlette's base_url already includes root_path (e.g. /api behind nginx); appending it again gave /api/api
+    return str(request.base_url).rstrip("/")
 
 
 def _coll(cid: str, base: str) -> dict:

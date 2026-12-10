@@ -140,9 +140,13 @@ def get_asset(code: str, include_superseded: bool = False, user: Principal = Dep
         JOIN source_snapshot ss ON ss.snapshot_id = sr.snapshot_id JOIN data_source ds ON ds.source_id = ss.source_id
         WHERE l.asset_id = :a ORDER BY l.decision, l.match_score DESC NULLS LAST""", {"a": aid})
     alerts = rows("""
-        SELECT alert_code, status::text AS status, severity_label, severity, confidence, area_m2, zone::text AS zone,
-               change_type, monitoring_month::text AS monitoring_month, first_seen::text AS first_seen
-        FROM alert WHERE asset_id = :a ORDER BY monitoring_month DESC, severity DESC NULLS LAST""", {"a": aid})
+        SELECT alert_code, status::text AS status, upper(severity_label) AS severity_label, severity, confidence,
+               area_m2, zone::text AS zone, change_type, monitoring_month::text AS monitoring_month,
+               first_seen::text AS first_seen, candidate_state, coalesce(candidate_state = 'TRANSIENT', false) AS reverted,
+               coalesce(inside_m2, (zone_areas->>'INSIDE_GOVERNING')::double precision, 0) AS inside_m2
+        FROM alert WHERE asset_id = :a
+        ORDER BY coalesce(candidate_state = 'TRANSIENT', false), monitoring_month DESC, severity DESC NULLS LAST""",
+                  {"a": aid})
     obs = row("""SELECT count(*) AS n_obs, count(*) FILTER (WHERE valid_fraction >= :vf) AS n_usable,
                         min(obs_date)::text AS first_obs, (max(obs_date) FILTER (WHERE valid_fraction >= :vf))::text AS last_usable
                  FROM observation WHERE asset_id = :a""", {"a": aid, "vf": settings().min_valid_fraction})

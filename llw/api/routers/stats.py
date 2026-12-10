@@ -38,31 +38,41 @@ def coverage(user: Principal, month: dt.date, district: str | None = None) -> di
             "coverage_fraction": round(r["observed"] / mon, 4) if mon else None}
 
 
+# Open = not resolved AND not reverted: a TRANSIENT (reverted) alert stays in its status until a human closes it,
+# but it is not counted as an open/high case in the KPIs (QA B3); it is reported separately as open_reverted.
+LIVE_SQL = "NOT coalesce(al.candidate_state = 'TRANSIENT', false)"
+
+
 @router.get("/stats/overview", summary="KPIs: alerts by status/severity/district, ageing, assets, coverage")
 def overview(user: Principal = Depends(current_user)):
     asc, ap = alert_scope(user)
     base = f"FROM alert al JOIN asset a ON a.asset_id = al.asset_id WHERE {asc}"
-    by_status = rows(f"SELECT al.status::text AS status, count(*) AS n {base} GROUP BY 1 ORDER BY 2 DESC", ap)
+    open_sql = f"al.status::text NOT IN {RESOLVED_SQL} AND {LIVE_SQL}"
+    by_status = rows(f"""SELECT al.status::text AS status, count(*) AS n,
+                                count(*) FILTER (WHERE NOT ({LIVE_SQL})) AS reverted
+                         {base} GROUP BY 1 ORDER BY 2 DESC""", ap)
     by_sev = rows(f"""SELECT coalesce(upper(al.severity_label), 'UNRATED') AS severity, count(*) AS n,
-                             count(*) FILTER (WHERE al.status::text NOT IN {RESOLVED_SQL}) AS open
+                             count(*) FILTER (WHERE {open_sql}) AS open
                       {base} GROUP BY 1 ORDER BY 2 DESC""", ap)
     by_district = rows(f"""
         SELECT coalesce(a.district_name, al.district_code, a.district_code, 'UNKNOWN') AS district, count(*) AS total,
-               count(*) FILTER (WHERE al.status::text NOT IN {RESOLVED_SQL}) AS open,
-               count(*) FILTER (WHERE al.status::text NOT IN {RESOLVED_SQL} AND upper(al.severity_label) = 'HIGH') AS open_high,
+               count(*) FILTER (WHERE {open_sql}) AS open,
+               count(*) FILTER (WHERE {open_sql} AND upper(al.severity_label) = 'HIGH') AS open_high,
+               count(*) FILTER (WHERE al.status::text NOT IN {RESOLVED_SQL} AND NOT ({LIVE_SQL})) AS open_reverted,
                count(*) FILTER (WHERE al.status::text = 'SUSPECTED_ENCROACHMENT' OR al.status::text IN
                                 ('REFERRED','ACTION_RECORDED')) AS actionable,
                count(*) FILTER (WHERE al.status::text = 'DISMISSED') AS dismissed
         {base} GROUP BY 1 ORDER BY open DESC, total DESC""", ap)
     ageing = rows(f"""
         SELECT bucket, count(*) AS n FROM (
-          SELECT CASE WHEN now() - al.created_at <= interval '30 days' THEN '0-30'
-                      WHEN now() - al.created_at <= interval '60 days' THEN '31-60'
-                      WHEN now() - al.created_at <= interval '90 days' THEN '61-90' ELSE '>90' END AS bucket
-          {base} AND al.status::text NOT IN {RESOLVED_SQL}) t GROUP BY 1""", ap)
+          SELECT CASE WHEN d <= 30 THEN '0-30' WHEN d <= 60 THEN '31-60' WHEN d <= 90 THEN '61-90' ELSE '>90' END AS bucket
+          FROM (SELECT current_date - coalesce(al.first_seen, al.monitoring_month, al.created_at::date) AS d
+                {base} AND {open_sql}) x) t GROUP BY 1""", ap)
     order = ["0-30", "31-60", "61-90", ">90"]
     ageing_d = {r["bucket"]: r["n"] for r in ageing}
     overdue = row(f"SELECT count(*) AS n {base} AND al.status::text NOT IN {RESOLVED_SQL} AND al.due_at < now()", ap)["n"]
+    open_reverted = row(f"SELECT count(*) AS n {base} AND al.status::text NOT IN {RESOLVED_SQL} AND NOT ({LIVE_SQL})",
+                        ap)["n"]
     dismiss = rows(f"""SELECT t.reason_code, count(*) AS n FROM alert_transition t JOIN alert al ON al.alert_id = t.alert_id
                        JOIN asset a ON a.asset_id = al.asset_id WHERE {asc} AND t.to_status = 'DISMISSED'
                        GROUP BY 1 ORDER BY 2 DESC""", ap)
@@ -70,18 +80,20 @@ def overview(user: Principal = Depends(current_user)):
     assets = row(f"""
         SELECT count(*) AS total, count(*) FILTER (WHERE monitoring_state = 'MONITORED') AS monitored,
                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM alert x WHERE x.asset_id = a.asset_id
-                                AND x.status::text NOT IN {RESOLVED_SQL})) AS with_open_alerts,
+                                AND x.status::text NOT IN {RESOLVED_SQL}
+                                AND x.candidate_state IS DISTINCT FROM 'TRANSIENT')) AS with_open_alerts,
                round((sum(gb.area_m2) / 10000.0)::numeric, 1)::float AS governed_area_ha
         FROM asset a LEFT JOIN asset_boundary gb ON gb.boundary_id = a.governing_boundary_id
         WHERE a.valid_to IS NULL AND {ssc}""", sp)
     latest_month = row(f"SELECT max(al.monitoring_month)::text AS m {base}", ap)["m"]
     today = dt.date.today()
     last_full = _prev_month(today)
-    open_total = sum(r["n"] for r in by_status if r["status"] not in RESOLVED)
+    open_total = sum(r["n"] - r["reverted"] for r in by_status if r["status"] not in RESOLVED)
     return {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "scope": "statewide" if user.statewide else user.jurisdictions,
-        "alerts": {"total": sum(r["n"] for r in by_status), "open": open_total, "overdue": overdue,
+        "alerts": {"total": sum(r["n"] for r in by_status), "open": open_total, "open_reverted": open_reverted,
+                   "overdue": overdue,
                    "latest_monitoring_month": latest_month[:7] if latest_month else None,
                    "by_status": by_status, "by_severity": by_sev, "by_district": by_district,
                    "ageing_open": [{"bucket": b, "n": ageing_d.get(b, 0)} for b in order],

@@ -201,6 +201,10 @@ def alert_dossier(pkg: dict, user) -> tuple[bytes, str]:
     doc.para(f"Severity {sev} · status {pkg['status']} · monitoring month {pkg['monitoring_month']} · "
              f"verification code {vcode}", size=9, color=SEV_COLORS.get(sev, "#333"))
     doc.para("NOT A LEGAL DETERMINATION. " + DISCLAIMER, size=8, color="#7f0000", box="#fdecea")
+    if pkg.get("reverted"):
+        doc.para("REVERTED (change-engine state TRANSIENT): the latest satellite observations no longer show this "
+                 "change. It is likely a false or temporary detection; the case status above is unchanged until an "
+                 "officer closes it.", size=8, color="#6d4c00", box="#fff3cd")
 
     # map + key metrics side by side
     top = doc.y
@@ -214,8 +218,11 @@ def alert_dossier(pkg: dict, user) -> tuple[bytes, str]:
         ("District / mandal", f"{a.get('district_name') or a.get('district_code') or '—'} / {a.get('mandal_name') or '—'}"),
         ("Village", a.get("village_name")),
         ("Change type", pkg.get("change_type")),
-        ("Zone", pkg.get("zone")),
-        ("Change area", _fmt_area(pkg.get("area_m2"))),
+        ("Detection state", (pkg.get("candidate_state") or "—") + (" (reverted)" if pkg.get("reverted") else "")),
+        ("Primary zone", pkg.get("zone")),
+        ("Change area", _fmt_area(pkg.get("area_m2")) + (f" (latest extent {_fmt_area(pkg['current_area_m2'])})"
+                        if pkg.get("current_area_m2") and pkg.get("area_m2")
+                        and pkg["current_area_m2"] < 0.8 * pkg["area_m2"] else "")),
         ("Inside governing", _fmt_area(za.get("inside_governing_m2"))),
         ("Inside buffer", _fmt_area(za.get("inside_buffer_m2"))),
         ("Adjacent ≤100 m", _fmt_area(za.get("adjacent_100m_m2"))),
@@ -304,6 +311,12 @@ def alert_dossier(pkg: dict, user) -> tuple[bytes, str]:
         doc.kv([("Identifiers", "; ".join(f"{i['scheme']}={i['value']}" for i in a["identifiers"]))], size=7.5)
 
     doc.heading("Processing provenance (reproducibility)", 11)
+    models = (pkg.get("provenance") or {}).get("models") or []
+    if models:
+        doc.para("Segmentation model(s) behind this alert: " + "; ".join(
+            f"{m.get('name')} ({m.get('architecture') or m.get('task')}, sha256 {(m.get('artifact_sha256') or '—')[:16]}, "
+            f"{m.get('n_products') or 0} land-state products used, approved by {m.get('approved_by') or 'not yet approved'})"
+            for m in models), size=7)
     doc.table(["run", "kind", "code version", "params sha256", "model", "model sha256"],
               [[r["run_id"][:8], r["kind"], r["code_version"], (r["params_sha256"] or "")[:16],
                 f"{r.get('model_name') or '—'} {r.get('model_architecture') or ''}", (r.get("model_sha256") or "—")[:16]]
@@ -345,7 +358,8 @@ def monthly_report_pdf(rep: dict) -> bytes:
     doc.heading(f"Monthly monitoring report — {rep['month']}", 16)
     doc.para(f"Scope: {rep['district']}", size=9)
     cov = s["coverage"]
-    doc.kv([("New alerts", f"{s['new_alerts']}  " + ", ".join(f"{k}: {v}" for k, v in s["new_alerts_by_severity"].items())),
+    doc.kv([("New alerts", f"{s['new_alerts']}  " + ", ".join(f"{k}: {v}" for k, v in s["new_alerts_by_severity"].items())
+             + (f" · {s['new_alerts_reverted']} since reverted (TRANSIENT)" if s.get("new_alerts_reverted") else "")),
             ("Status changes", f"{s['status_changes']}  " +
              ", ".join(f"{k}: {v}" for k, v in s["status_changes_by_target"].items())),
             ("Closed cases", s["closed_cases"]),
@@ -356,10 +370,12 @@ def monthly_report_pdf(rep: dict) -> bytes:
              "NOT treated as 'no change' (FR-C9)")], size=9)
     doc.para(DISCLAIMER, size=7.5, color="#7f0000", box="#fdecea")
     doc.heading("1. New alerts", 12)
-    doc.table(["alert", "asset", "district / mandal", "sev", "area m²", "zone", "change", "status"],
+    doc.table(["alert", "asset", "district / mandal", "sev", "inside / area m²", "zone", "change", "status"],
               [[a["alert_code"], f"{a['asset_code']} {a['asset_name'] or ''}", f"{a['district'] or ''} / {a['mandal'] or ''}",
-                a["severity_label"], f"{a['area_m2']:,.0f}" if a["area_m2"] else "", a["zone"], a["change_type"],
-                a["status"]] for a in rep["new_alerts"]], [0.13, 0.2, 0.16, 0.07, 0.08, 0.13, 0.12, 0.11])
+                a["severity_label"],
+                f"{a.get('inside_m2') or 0:,.0f} / {a['area_m2']:,.0f}" if a["area_m2"] else "", a["zone"], a["change_type"],
+                a["status"] + (" · REVERTED" if a.get("reverted") else "")] for a in rep["new_alerts"]],
+              [0.13, 0.19, 0.15, 0.06, 0.11, 0.13, 0.11, 0.12])
     doc.heading("2. Status changes", 12)
     doc.table(["when (UTC)", "alert", "from → to", "reason", "actor"],
               [[str(c["at"])[:16], c["alert_code"], f"{c['from_status']} → {c['to_status']}", c["reason_code"], c["actor"]]

@@ -65,6 +65,10 @@ def decide_link(code: str, source_record_id: int, body: LinkDecisionIn,
                         {"a": a["asset_id"], "s": source_record_id}).mappings().first()
         if not cur:
             raise HTTPException(404, "source link not found")
+        if cur["decision"] != "PROPOSED" and not user.has("ADMIN"):
+            raise HTTPException(409, f"link already {cur['decision']} by {cur['decided_by']}; only an ADMIN can change it")
+        if cur["decision"] != "PROPOSED" and not (body.comment or "").strip():
+            raise HTTPException(422, "a comment is required to change an earlier decision")
         c.execute(text("""UPDATE asset_source_link SET decision = :d, decided_by = :u, decided_at = now()
                           WHERE asset_id = :a AND source_record_id = :s"""),
                   {"d": body.decision, "u": user.username, "a": a["asset_id"], "s": source_record_id})

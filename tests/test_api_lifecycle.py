@@ -100,7 +100,17 @@ def test_review_and_field_inspection(api, tmp_path):
     insp = login(api, "inspector")
     pkg = api.get("/alerts/DEMO-ALT-0004", headers=insp).json()
     lon, lat = pkg["centroid"]["lon"], pkg["centroid"]["lat"]
-    jpg = b"\xff\xd8\xff\xe0" + b"fake-jpeg-bytes" * 10
+    from PIL import Image
+
+    def img(fmt):
+        b = io.BytesIO()
+        Image.new("RGB", (64, 48), (120, 90, 60)).save(b, fmt)
+        return b.getvalue()
+    jpg = img("JPEG")
+    # fake JPEG (magic bytes only) and a polyglot are refused whatever the declared Content-Type (security review 8)
+    for fake in (b"\xff\xd8\xff\xe0" + b"fake-jpeg-bytes" * 10, b"MZ\x90\x00" + b"x" * 100):
+        assert api.post("/alerts/DEMO-ALT-0004/inspection", headers=insp, data={"lon": str(lon), "lat": str(lat)},
+                        files=[("photos", ("site.jpg", io.BytesIO(fake), "image/jpeg"))]).status_code == 415
     r = api.post("/alerts/DEMO-ALT-0004/inspection", headers=insp,
                  data={"lon": str(lon), "lat": str(lat), "finding": "STRUCTURE_PRESENT", "checklist": '{"wall": true}'},
                  files=[("photos", ("site.jpg", io.BytesIO(jpg), "image/jpeg"))])
@@ -109,11 +119,12 @@ def test_review_and_field_inspection(api, tmp_path):
     assert body["far_from_alert"] is False and len(body["photos"]) == 1
     url = body["photos"][0]["url"]
     got = api.get(url, headers=insp)
-    assert got.status_code == 200 and got.content == jpg
+    assert got.status_code == 200 and got.content[:3] == b"\xff\xd8\xff"     # re-encoded JPEG
+    assert Image.open(io.BytesIO(got.content)).size == (64, 48)
     # ~0.01 deg away (> 1 km): flagged
     r = api.post("/alerts/DEMO-ALT-0004/inspection", headers=insp,
                  data={"lon": str(lon + 0.01), "lat": str(lat)},
-                 files=[("photos", ("far.png", io.BytesIO(b"\x89PNG....far"), "image/png"))])
+                 files=[("photos", ("far.png", io.BytesIO(img("PNG")), "application/octet-stream"))])
     assert r.status_code == 201 and r.json()["far_from_alert"] is True and r.json()["warning"]
     assert api.post("/alerts/DEMO-ALT-0004/inspection", headers=insp, data={"lon": str(lon), "lat": str(lat)},
                     files=[("photos", ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream"))]).status_code == 415
