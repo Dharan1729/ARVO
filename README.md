@@ -70,9 +70,11 @@ flowchart LR
 
 Everything below was measured on the pilot: **5 cells, 525 km², 571 lakes** (urban, peri-urban and rural), with imagery from 2019 to 2026.
 
+Full methods, tables and reproduction commands are in **[docs/eval/RESULTS.md](docs/eval/RESULTS.md)**. Every number there carries a label: *weak-label agreement*, *operational proxy* or *ground truth*. There is no ground truth yet.
+
 ### Land-state segmentation (Sentinel-2, 10 m)
 
-The split is spatially blocked: the model trains on 3 cells, validates on a rural cell and is **tested on the held-out urban cell**, the hardest one.
+The split is spatially blocked. The default model trains on 3 cells, validates on a rural cell and is **tested on the held-out urban cell**, the hardest one.
 
 | Method | Test mIoU (urban, held out) | Val mIoU (rural) | Test OA |
 |---|---|---|---|
@@ -81,27 +83,38 @@ The split is spatially blocked: the model trains on 3 cells, validates on a rura
 | Spectral-index baseline, tuned thresholds | 0.424 | 0.526 | 0.682 |
 | Spectral-index baseline, literature thresholds | 0.345 | 0.347 | 0.580 |
 
-Per-class test IoU: water 0.70 · wet vegetation 0.59 · vegetation 0.79 · bare soil 0.48 · built-up 0.79. ONNX Runtime on CPU takes 1.4 s per cell-date, with 100% class agreement against PyTorch. Full tables, per-season results and the model card are in [`llw/ml/README.md`](llw/ml/README.md).
+| Robustness check | Result |
+|---|---|
+| Leave-one-cell-out CV (5 folds) | mIoU **0.670 ± 0.022**, vs 0.500 ± 0.045 for the tuned index baseline. The model wins every fold by 0.12–0.25. |
+| Temporal hold-out (trained on 2021) | Held-out urban cell: 0.660 (2019) · 0.669 (2021) · 0.664 (2023) · 0.612 (2025). Built-up stays stable; water and bare soil drift. |
+| Calibration (test cell) | ECE 0.039, mildly over-confident. Temperature scaling does not fix it, which points to domain shift. |
+| ONNX Runtime, CPU | 1.4 s per cell-date, 100% class agreement with PyTorch |
 
-> ⚠️ **These are agreement scores against weak labels** (cleaned ESA WorldCover 2021), not against hand-labelled ground truth. The fill class has no label source yet and is not trained.
+Weights: [**models-v1 release**](https://github.com/Dharan1729/ARVO/releases/tag/models-v1).
+
+> ⚠️ **These are agreement scores against weak labels** (cleaned ESA WorldCover 2021), not hand-labelled ground truth. The fill class has no label source yet and is not trained.
 
 ### Change detection
 
-There is **no measured accuracy yet**, because no human-verified change labels exist. What we *can* report are operational numbers from a calibration sweep ([`docs/dev/change-calibration-2026-11.md`](docs/dev/change-calibration-2026-11.md)):
+There is **no measured precision yet**, because no human-verified change labels exist. These are the operational numbers for the current engine (v2, 1,344 alerts over 46 months):
 
-- Requiring built-up/fill changes to **survive a monsoon** cut would-be alerts by 67% and the share that later reverted from 71% to 44%. The trade-off is a median ~10 months from first detection to alert, partly offset by provisional alerts for high-severity changes.
-- On a manual review of 12 alerts against 10 m imagery, 1 was clearly real (new fill with structures), several were inconclusive and several were false positives. 10 m pixels cannot resolve individual buildings. That is a stated limit of the free-imagery tier, not a bug.
+| Proxy | Value |
+|---|---|
+| Alert volume | 5.1 per 100 lakes per month (urban 5.7 · peri-urban 5.6 · rural 4.3) |
+| Alerts whose change later reverted | 53% (index-only engine: 71%). Reverted alerts are flagged and down-ranked in the queue. |
+| First detection → alert | Median 239 days. Built-up/fill changes must survive a monsoon, because dry-season soil looks like construction. |
+| ML vs index engine | 81% of ML alerts overlap an index alert; change type agrees 66% of the time |
 
-The next milestone is a hand-labelled evaluation set, so we can report precision@k (see [Roadmap](#roadmap)).
+**Help wanted:** a [labelling kit](docs/eval/LABELLING.md) with 250 stratified alerts is ready. Each alert has before/after evidence and a link to high-resolution historical imagery, and a scorer computes precision@k with confidence intervals. Labelling it is the single most useful contribution right now. Free 10 m imagery cannot resolve individual buildings; that is a stated limit of this tier.
 
 ### Engineering
 
 | | |
 |---|---|
-| Python tests | **169 passing** (`pytest`) |
-| End-to-end tests | 93 Playwright tests across 12 specs. Last full run: 92 passed. The QA report is in [`e2e/REPORT.md`](e2e/REPORT.md) |
-| API latency | Tens of ms per call. The one exception is the full-map GeoJSON (~0.9 s) |
-| Codebase | ~14k lines of Python, ~1.7k lines of TypeScript |
+| Python tests | **193 passing** (`pytest`), plus CI on every push |
+| End-to-end tests | **93/93 passing** (Playwright, 12 specs: auth, jurisdiction, queue, map, evidence, lifecycle, audit, reports, OGC, responsive, quality). The original QA report and the re-run are in [`e2e/REPORT.md`](e2e/REPORT.md). |
+| Security | Full-codebase security and correctness review. All high and medium findings are fixed: tiles serve only the boundary view through a read-only role, ports bind to loopback, the production config fails closed, the audit hash chain is serialised and covers every column, and sessions are revocable. |
+| Codebase | ~15.5k lines of Python, ~1.7k lines of TypeScript |
 
 ## Quick start (synthetic demo, no satellite downloads)
 
@@ -180,9 +193,11 @@ tests/          pytest suite
 ## Roadmap
 
 - [ ] **Ground truth:** a hand-labelled change evaluation set (~200–300 alerts checked against high-resolution history) so we can report precision@k and false alerts per 100 lakes per month
-- [ ] Fix the QA blockers in [`e2e/REPORT.md`](e2e/REPORT.md): the audit-chain race, inside-area overstatement, unmarked reverted alerts and queue paging
-- [ ] Jurisdiction-filtered vector tiles
-- [ ] Train the fill class; leave-one-cell-out and temporal hold-out evaluation
+- [x] Fix the QA blockers in [`e2e/REPORT.md`](e2e/REPORT.md): the audit-chain race, inside-area overstatement, unmarked reverted alerts and queue paging
+- [x] Leave-one-cell-out, temporal hold-out and calibration evaluation ([results](docs/eval/RESULTS.md))
+- [ ] Train the fill class (needs a label source)
+- [ ] Jurisdiction-filtered vector tiles for alert layers (tiles currently serve registry boundaries only)
+- [ ] Separate least-privilege DB role for the API
 - [ ] Foundation-model backbones (Prithvi-EO-2.0, Clay, DOFA) through [`llw/ml/models/foundation.py`](llw/ml/models/foundation.py)
 - [ ] High-resolution / drone tier for building-level change and drains
 - [ ] Field PWA with offline tiles; SMS/email notifications
