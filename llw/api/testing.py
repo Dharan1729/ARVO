@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-TEST_DB = "llw_test"
+TEST_DB = os.environ.get("LLW_TEST_DB", "llw_test")   # set per worker when suites run in parallel
 PASSWORD = "LLW-demo-2026"
 
 

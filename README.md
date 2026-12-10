@@ -200,4 +200,4 @@ Issues and PRs are welcome, especially labelled change examples, new model backb
 
 ## License
 
-_To be added._
+[Apache License 2.0](LICENSE). Third-party data keeps its own terms (see above). Model weights were trained on Copernicus Sentinel-2 data with labels derived from ESA WorldCover 2021 (CC BY 4.0); keep that attribution when you redistribute them.
