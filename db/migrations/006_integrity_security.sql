@@ -183,7 +183,7 @@ CREATE INDEX IF NOT EXISTS alert_candidate_state_idx ON alert (candidate_state);
 
 -- ---------------------------------------------------------------- 6. read-only role for the tile server (security 1)
 -- Martin connects as llw_tiles and may read the boundary view only. The role is created without LOGIN here;
--- 006b_tiles_role_login.sh enables LOGIN with $LLW_TILES_DB_PASSWORD on a fresh container. Existing databases:
+-- 007_tiles_role_login.sh enables LOGIN with $LLW_TILES_DB_PASSWORD on a fresh container. Existing databases:
 --   docker compose exec -T db psql -U llw -d llw -c "ALTER ROLE llw_tiles LOGIN PASSWORD '<secret>'"
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'llw_tiles') THEN

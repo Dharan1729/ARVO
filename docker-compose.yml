@@ -12,7 +12,7 @@ services:
       POSTGRES_DB: llw
       POSTGRES_USER: llw
       POSTGRES_PASSWORD: ${LLW_DB_PASSWORD:-llw_dev_pw}
-      LLW_TILES_DB_PASSWORD: ${LLW_TILES_DB_PASSWORD:-llw_tiles_dev_pw}   # read by 006b_tiles_role_login.sh
+      LLW_TILES_DB_PASSWORD: ${LLW_TILES_DB_PASSWORD:-llw_tiles_dev_pw}   # read by 007_tiles_role_login.sh
     ports: ["${LLW_BIND:-127.0.0.1}:${LLW_DB_PORT:-5433}:5432"]
     volumes:
       - llw_pg:/var/lib/postgresql/data

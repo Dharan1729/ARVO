@@ -36,7 +36,7 @@ chmod 600 .env
 | `LLW_JWT_SECRET` | HS256 signing key, ≥ 32 chars, **required** in production (api refuses to start otherwise) |
 | `LLW_ENV` | `production`: requires `LLW_JWT_SECRET`, refuses the development DB password `llw_dev_pw`, secure cookies by default, disables the demo-user seeder. In `dev` without a secret the API uses a random per-process secret (sessions end on restart) |
 | `LLW_DB_PASSWORD` | PostGIS password of the owner role `llw` (compose passes it to db and api). Default `llw_dev_pw` is for laptops only |
-| `LLW_TILES_DB_PASSWORD` | password of the read-only `llw_tiles` role Martin uses (set on first container start by `006b_tiles_role_login.sh`) |
+| `LLW_TILES_DB_PASSWORD` | password of the read-only `llw_tiles` role Martin uses (set on first container start by `007_tiles_role_login.sh`) |
 | `LLW_BIND` | host address for published ports (db, web). Default `127.0.0.1`; do not change to `0.0.0.0` unless a firewall restricts access |
 | `LLW_COOKIE_SECURE` | default: `true` when `LLW_ENV=production`, else `false`. Set `false` only for a plain-HTTP test deployment |
 | `LLW_LOGIN_MAX_FAILURES` / `LLW_LOGIN_USER_MAX_FAILURES` / `LLW_LOGIN_WINDOW_S` | failed-login limits: per username+IP (in-process, default 8) and per username across all IPs and workers (DB table `login_failure`, default 25) within the window (default 300 s) |
