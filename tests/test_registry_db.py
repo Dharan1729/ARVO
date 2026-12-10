@@ -3,6 +3,8 @@
 Runs ``llw.registry.cli.run_all('pilot')`` (≈ 15 s once sources are loaded; the first ever run also
 loads ~300k source records, ≈ 1 min). Skipped when the database is not reachable.
 """
+from pathlib import Path
+
 import pytest
 from sqlalchemy import text
 
@@ -19,7 +21,13 @@ def _db_ok() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _db_ok(), reason="PostGIS not reachable (docker compose up -d db)")
+_RAW = Path(__file__).resolve().parents[1] / "research" / "outputs" / "raw" / "tis_29_wb_status.gpkg"
+
+pytestmark = [
+    pytest.mark.skipif(not _db_ok(), reason="PostGIS not reachable (docker compose up -d db)"),
+    # Source layers are third-party data and are not in the repo: fetch them with research/arcgis_download.py
+    pytest.mark.skipif(not _RAW.exists(), reason="raw source layers not downloaded (research/arcgis_download.py)"),
+]
 
 TABLES = ["data_source", "source_snapshot", "source_record", "admin_unit", "processing_cell", "asset",
           "asset_identifier", "asset_source_link", "asset_boundary", "legal_instrument"]
