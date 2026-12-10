@@ -158,14 +158,17 @@ test.describe('Lifecycle', () => {
 
   test('merge as duplicate via UI; MERGED is terminal', async ({ page }) => {
     await as(page, 'officer')
-    await transition(page, B, 'Merge as duplicate', async (d) => { await d.getByLabel('Duplicate of alert code (required)').fill(C) })
+    // C was CLOSED by an earlier test: merging into a resolved alert is refused (merge fix); use an open target
+    expect(status(C)).toBe('CLOSED')
+    const [target] = freshAlerts(1, `al.alert_code <> '${B}'`)
+    await transition(page, B, 'Merge as duplicate', async (d) => { await d.getByLabel('Duplicate of alert code (required)').fill(target) })
     expect(status(B)).toBe('MERGED')
-    expect(sql1(`SELECT m.alert_code FROM alert a JOIN alert m ON m.alert_id=a.merged_into WHERE a.alert_code='${B}'`)).toBe(C)
+    expect(sql1(`SELECT m.alert_code FROM alert a JOIN alert m ON m.alert_id=a.merged_into WHERE a.alert_code='${B}'`)).toBe(target)
     await openAlert(page, B)
     await expect(page.locator('.panel .actions button')).toHaveText(['Record review', 'Field inspection', 'Download dossier PDF'])
     // Merged-into is in the API package but is it visible?
     const shown = await page.locator('.panel').textContent()
-    test.info().annotations.push({ type: 'finding', description: `merged alert panel mentions target ${C}: ${shown?.includes(C)}` })
+    test.info().annotations.push({ type: 'finding', description: `merged alert panel mentions target ${target}: ${shown?.includes(target)}` })
   })
 
   test('illegal transitions and validation are enforced (API)', async () => {

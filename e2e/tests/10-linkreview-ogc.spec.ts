@@ -54,7 +54,7 @@ test.describe('OGC API Features', () => {
     const fc = await items.json()
     expect(fc.type).toBe('FeatureCollection')
     expect(fc.features.length).toBe(100)
-    expect(fc.numberMatched).toBe(1251)
+    expect(fc.numberMatched).toBe(Number(sql1(`SELECT count(*) FROM alert`)))
     for (const f of fc.features) {
       expect(f.type).toBe('Feature')
       expect(['Polygon', 'MultiPolygon']).toContain(f.geometry.type)

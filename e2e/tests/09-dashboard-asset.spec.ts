@@ -9,8 +9,10 @@ test.describe('Overview dashboard', () => {
     await uiLogin(page, 'senior')
     await page.getByRole('link', { name: 'Overview' }).click()
     await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
-    const open = sql1(`SELECT count(*) FROM alert WHERE status::text NOT IN ${RESOLVED}`)!
-    const openHigh = sql1(`SELECT count(*) FROM alert WHERE status::text NOT IN ${RESOLVED} AND upper(severity_label)='HIGH'`)!
+    // reverted (TRANSIENT) alerts are not counted as open cases (B3 fix); they are reported as open_reverted
+    const LIVE = `candidate_state IS DISTINCT FROM 'TRANSIENT'`
+    const open = sql1(`SELECT count(*) FROM alert WHERE status::text NOT IN ${RESOLVED} AND ${LIVE}`)!
+    const openHigh = sql1(`SELECT count(*) FROM alert WHERE status::text NOT IN ${RESOLVED} AND ${LIVE} AND upper(severity_label)='HIGH'`)!
     const total = sql1(`SELECT count(*) FROM alert`)!
     const kpi = (l: string) => page.locator('.kpi').filter({ has: page.locator('.kpi-label', { hasText: new RegExp(`^${l}`) }) })
     await expect(kpi('Open alerts').locator('.kpi-value')).toHaveText(open)

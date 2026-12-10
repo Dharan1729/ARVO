@@ -2,12 +2,12 @@ import { test, expect } from '@playwright/test'
 import { apiAs, shot, sql, sql1, uiLogin, watch } from './helpers'
 
 test.describe('Audit trail', () => {
-  test('audit view loads for auditor; verify button reports result (chain has pre-existing forks — BLOCKER)', async ({ page }) => {
+  test('audit view loads for auditor; verify reports the chain intact, legacy forks acknowledged (B1 fixed)', async ({ page }) => {
     const w = watch(page)
     await uiLogin(page, 'auditor')
     await page.getByRole('link', { name: 'Audit trail' }).click()
     await expect(page.getByRole('heading', { name: 'Audit trail' })).toBeVisible()
-    await expect(page.getByText(/events \(newest first, showing 300\)/)).toBeVisible()
+    await expect(page.getByText(/events, newest first; showing 1–200/)).toBeVisible()
     const t0 = Date.now()
     await page.getByRole('button', { name: 'Verify hash-chain integrity' }).click()
     const box = page.locator('.verify')
@@ -23,7 +23,11 @@ test.describe('Audit trail', () => {
     const forkActors = sql(`SELECT DISTINCT actor FROM audit_event WHERE event_id = ANY('{${v.forked_at_event_ids.join(',')}}'::bigint[])`).map((r) => r[0])
     test.info().annotations.push({ type: 'finding', description: `fork rows' actors: ${forkActors.join(',')}` })
     expect(forkActors.every((a) => a === 'llw.change' || a === 'pipeline')).toBe(true)
-    await expect(box).toContainText(v.ok ? 'Chain intact' : 'Integrity problem detected')
+    expect(v.ok).toBe(true)
+    expect(v.forked_at_event_ids).toEqual([])
+    expect(v.legacy_race_forks_acknowledged).toBe(42)
+    await expect(box).toContainText('Chain intact')
+    await expect(box).toContainText('42 legacy forks')
     expect(w.errors).toEqual([])
   })
 
@@ -87,10 +91,13 @@ test.describe('Audit trail', () => {
     expect([...actors].every((a) => a === 'reviewer')).toBe(true)
   })
 
-  test('audit pagination: only newest 300 events viewable in UI (FINDING)', async ({ page }) => {
+  test('audit view pages through all events (minor 11 fixed)', async ({ page }) => {
     await uiLogin(page, 'auditor')
     await page.goto('/#/audit')
-    await expect(page.locator('table.data tbody tr')).toHaveCount(300)
-    await expect(page.getByRole('button', { name: /next|more|older/i })).toHaveCount(0)
+    await expect(page.locator('table.data tbody tr')).toHaveCount(200)
+    const first = await page.locator('table.data tbody tr td').first().textContent()
+    await page.getByRole('button', { name: 'Older' }).click()
+    await expect(page.getByText(/showing 201–400/)).toBeVisible()
+    expect(await page.locator('table.data tbody tr td').first().textContent()).not.toBe(first)
   })
 })

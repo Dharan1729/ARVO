@@ -276,3 +276,21 @@ npx playwright show-report artifacts/html
 - **Re-runnable:** the tests that change data pick untouched NEW alerts each run.
 - **SQL checks:** they go through `e2e/sqlq.py`, which connects to `llw_e2e` only.
 - **State left behind in `llw_e2e`:** about 30 alerts moved through the lifecycle, 4 link decisions and about 500 audit events. Test photos are in `e2e/.data`.
+
+## 7. Re-run after fixes (2026-12-10)
+
+Sections 1–6 describe the 2026-11-08 run and its evidence, which is kept unchanged. After the blocker, major,
+minor and security fixes (git log from `ce57bc4` onwards), the suite was updated so that every test that had
+documented a now-fixed bug asserts the fixed behaviour instead (for example, the M1 expected-fail is now a normal
+test, the 200-row cap test checks "Load more", and the audit verify test expects "Chain intact" with 42
+acknowledged legacy forks).
+
+- **Result: 93 passed, 0 failed** (3.2 min, 1 worker).
+- **Stack:** `llw_e2e` re-cloned from `llw` after the alert regeneration and migration 006 (1,344 alerts), API :8011,
+  Vite :5174, Martin :3011 started with `deploy/martin.yaml` as the read-only role `llw_tiles`.
+- **How to re-run (changes to §6):** start the API with `LLW_JWT_SECRET=<any ≥ 32 chars>` and
+  `LLW_LOGIN_USER_MAX_FAILURES=1000`, export the same secret as `LLW_E2E_JWT_SECRET` for the suite (the expired-token
+  test signs with it), apply `db/migrations/006_integrity_security.sql` to `llw_e2e`, and start Martin with
+  `-e DATABASE_URL=postgresql://llw_tiles:llw_tiles_dev_pw@db:5432/llw_e2e -v $PWD/deploy/martin.yaml:/config/martin.yaml:ro ghcr.io/maplibre/martin:latest --config /config/martin.yaml`.
+- **New screenshots:** `01-new-tab-write-works`, `03-queue-load-more`, `03-queue-row-transient-flagged`,
+  `03-stale-filter-race-fixed`, `05-timeseries-first-seen-onchart`.

@@ -87,34 +87,28 @@ test.describe('Jurisdiction scoping (officer2 = Hyderabad only)', () => {
   test('map shows only in-scope alerts for officer2', async ({ page }) => {
     const geo: number[] = []
     page.on('response', async (r) => {
-      if (r.url().includes('/api/alerts?') && r.url().includes('format=geojson')) geo.push((await r.json()).features.length)
+      if (r.url().includes('/api/alerts?') && r.url().includes('format=centroids')) geo.push((await r.json()).features.length)
     })
     await uiLogin(page, 'officer2')
     await page.waitForTimeout(2000)
+    expect(geo.length).toBeGreaterThan(0)
     expect(geo.at(-1)).toBeLessThanOrEqual(HYD())
   })
 
-  test('vector tiles (/tiles, Martin) are NOT jurisdiction-filtered and expose extra tables — FINDING', async () => {
-    // Through the dev proxy /tiles has no auth at all; in prod nginx auth_request checks login only.
+  test('vector tiles: login required, only the boundary view is served (M5 / security fix)', async () => {
     const anon = await pwRequest.newContext({ baseURL: 'http://localhost:5174' })
-    const cat = await anon.get('/tiles/catalog')
-    const sources = Object.keys((await cat.json()).tiles)
-    test.info().annotations.push({ type: 'finding', description: `anonymous /tiles/catalog ${cat.status()} sources: ${sources.join(',')}` })
-    // Tile over a non-Hyderabad alert (Rangareddy) at z12: anonymous request returns data
-    const [lon, lat] = sql(`SELECT ST_X(ST_PointOnSurface(al.geom)), ST_Y(ST_PointOnSurface(al.geom)) FROM alert al JOIN asset a USING(asset_id) WHERE a.district_name='Rangareddy' LIMIT 1`)[0].map(Number)
-    const z = 12, x = Math.floor((lon + 180) / 360 * 2 ** z)
-    const y = Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** z)
-    for (const src of ['alert', 'llw_boundary_tiles', 'field_inspection', 'evidence_item']) {
-      const r = await anon.get(`/tiles/${src}/${z}/${x}/${y}`)
-      test.info().annotations.push({ type: 'finding', description: `anon /tiles/${src}/${z}/${x}/${y} -> ${r.status()} ${(await r.body()).length} bytes` })
-    }
-    const r = await anon.get(`/tiles/alert/${z}/${x}/${y}`)
-    expect(r.status()).toBe(200)
-    expect((await r.body()).length).toBeGreaterThan(0)
-    expect(sources).toContain('alert')
+    expect((await anon.get('/tiles/catalog')).status()).toBe(401)          // dev proxy checks the session too
     await anon.dispose()
-    // API auth_check (used by nginx auth_request) accepts officer2 — no tile-level scoping exists
-    const c = await pwRequest.newContext({ baseURL: API, extraHTTPHeaders: { Authorization: `Bearer ${await token('officer2')}` } })
-    expect((await c.get('/auth/check')).status()).toBe(204)
+    const authed = await pwRequest.newContext({ baseURL: 'http://localhost:5174',
+      extraHTTPHeaders: { Authorization: `Bearer ${await token('officer2')}` } })
+    const cat = await authed.get('/tiles/catalog')
+    expect(cat.status()).toBe(200)
+    const sources = Object.keys((await cat.json()).tiles)
+    test.info().annotations.push({ type: 'info', description: `tile sources: ${sources.join(',')}` })
+    expect(sources).toEqual(['llw_boundary_tiles'])
+    for (const src of ['alert', 'field_inspection', 'evidence_item', 'app_user']) {
+      expect((await authed.get(`/tiles/${src}/12/2940/1847`)).status(), src).toBe(404)
+    }
+    await authed.dispose()
   })
 })

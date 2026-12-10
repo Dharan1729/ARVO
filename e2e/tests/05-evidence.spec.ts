@@ -67,8 +67,8 @@ test.describe('Evidence panel', () => {
     const code = sql1(`SELECT alert_code FROM alert WHERE candidate_state='ALERTED' AND change_type='BUILT' ORDER BY severity DESC LIMIT 1 OFFSET 3`)!
     await open(page, code)
     const sel = page.locator('.panel .chips').getByRole('combobox', { name: /^After/ })
+    await expect.poll(() => sel.locator('option').count()).toBeGreaterThan(10)   // dates load asynchronously
     const opts = await sel.locator('option').evaluateAll((o) => o.map((x) => (x as HTMLOptionElement).value))
-    expect(opts.length).toBeGreaterThan(10)
     const chip = page.waitForResponse((r) => r.url().includes('/chip.png'))
     const t0 = Date.now()
     await sel.selectOption(opts[opts.length - 1])
@@ -82,7 +82,8 @@ test.describe('Evidence panel', () => {
   test('TRANSIENT (reverted) alert is flagged in the panel; ALERTED one is not', async ({ page }) => {
     const tr = sql1(`SELECT alert_code FROM alert WHERE candidate_state='TRANSIENT' AND upper(severity_label)='HIGH' ORDER BY severity DESC LIMIT 1`)!
     await open(page, tr)
-    await expect(page.locator('.panel .tag.warn', { hasText: 'change reverted after alert (transient)' })).toBeVisible()
+    await expect(page.locator('.panel .tag.reverted', { hasText: 'Reverted: change no longer seen' })).toBeVisible()
+    await expect(page.locator('.panel .reverted-box')).toContainText('no longer show')
     await page.locator('.panel .panel-head').screenshot({ path: shot('05-transient-flag') })
     // Does the time series / summary explain WHEN it reverted? (last_seen is in the API but not shown)
     const pkg = await (await (await apiAs('officer')).get(`/alerts/${tr}`)).json()
@@ -104,7 +105,7 @@ test.describe('Evidence panel', () => {
     await page.locator('.panel .chips').screenshot({ path: shot('05-no-frozen-chips') })
   })
 
-  test('time series window is fixed to the last 24 months — older alerts\' change is off-chart (BUG)', async ({ page }) => {
+  test('time series window includes first_seen for older alerts (M4 fixed)', async ({ page }) => {
     const code = sql1(`SELECT alert_code FROM alert WHERE first_seen < '2024-06-01' AND candidate_state='ALERTED' ORDER BY severity DESC LIMIT 1`)!
     await open(page, code)
     const pkg = await (await (await apiAs('officer')).get(`/alerts/${code}`)).json()
@@ -113,9 +114,9 @@ test.describe('Evidence panel', () => {
     const label = svg.locator('text', { hasText: 'first seen' })
     const x = Number(await label.getAttribute('x'))
     const firstMonth = await svg.locator('text.axis').nth(5).textContent()
-    await page.locator('.panel .ts').screenshot({ path: shot('05-BUG-timeseries-first-seen-offchart') })
-    test.info().annotations.push({ type: 'finding', description: `${code} first_seen ${pkg.persistence.first_seen}, chart label x=${x} (negative = off-chart), axis starts ~${firstMonth}` })
-    expect(x, 'first-seen marker is outside the plotted area').toBeLessThan(0)
+    await page.locator('.panel .ts').screenshot({ path: shot('05-timeseries-first-seen-onchart') })
+    test.info().annotations.push({ type: 'info', description: `${code} first_seen ${pkg.persistence.first_seen}, chart label x=${x}, axis starts ~${firstMonth}` })
+    expect(x, 'first-seen marker is inside the plotted area').toBeGreaterThan(0)
   })
 
   test('before/after season mismatch (monsoon vs dry) across evidence pairs', async () => {

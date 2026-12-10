@@ -20,16 +20,18 @@ test.describe('Alert queue', () => {
     expect(n).toBe(open)
     await setQueue(page, 'Status', '')
     await expect(page.locator('.queue-head h2 .muted')).toHaveText(String(count('true')))
-    expect(count('true')).toBe(1251)
   })
 
-  test('only 200 of 1,251 rows are reachable — no pagination / "load more" (FINDING)', async ({ page }) => {
+  test('every row is reachable: "Load more" pages through the total (M2 fixed)', async ({ page }) => {
     await setQueue(page, 'Status', '')
+    await expect(page.locator('.alert-list > li')).toHaveCount(100)
+    await expect(page.getByText(new RegExp(`Showing 100 of ${count('true')}`))).toBeVisible()
+    await page.getByRole('button', { name: /Load 100 more/ }).click()
     await expect(page.locator('.alert-list > li')).toHaveCount(200)
-    await expect(page.getByText(/Showing 200 of \d+ — refine filters/)).toBeVisible()
-    await expect(page.getByRole('button', { name: /more|next page/i })).toHaveCount(0)
+    const codes = (await page.locator('.alert-list .ai-sub.muted').allTextContents()).map((t) => t.split(' · ')[0])
+    expect(new Set(codes).size).toBe(200)
     await page.locator('.alert-list > li').last().scrollIntoViewIfNeeded()
-    await page.screenshot({ path: shot('03-queue-bottom-200-cap') })
+    await page.screenshot({ path: shot('03-queue-load-more') })
   })
 
   test('sorting: severity, newest, oldest, area, confidence match API order', async ({ page }) => {
@@ -85,17 +87,19 @@ test.describe('Alert queue', () => {
     await page.screenshot({ path: shot('03-queue-empty-state') })
   })
 
-  test('month filter: dropdown only offers the last 18 calendar months — most alert months unreachable (FINDING)', async ({ page }) => {
+  test('month filter: dropdown offers exactly the months that hold alerts (M3 fixed)', async ({ page }) => {
     const opts = (await fb(page, 'Month').locator('option').allTextContents()).filter((o) => o !== 'All')
     const dbMonths = sql(`SELECT DISTINCT to_char(monitoring_month,'YYYY-MM') FROM alert ORDER BY 1`).map((r) => r[0])
     const missing = dbMonths.filter((m) => !opts.includes(m))
     const unreachable = count(`to_char(al.monitoring_month,'YYYY-MM') IN (${missing.map((m) => `'${m}'`).join(',') || "''"})`)
-    test.info().annotations.push({ type: 'finding', description: `month options ${opts.at(-1)}..${opts[0]}; ${missing.length}/${dbMonths.length} alert months not selectable (${unreachable} alerts)` })
+    test.info().annotations.push({ type: 'info', description: `month options ${opts.at(-1)}..${opts[0]}; ${missing.length}/${dbMonths.length} alert months not selectable (${unreachable} alerts)` })
+    expect(missing).toEqual([])
+    expect([...opts].sort()).toEqual(dbMonths)
     await setQueue(page, 'Status', '')
     const m = opts.find((o) => dbMonths.includes(o))!
     await setQueue(page, 'Month', m)
     await expect(page.locator('.queue-head h2 .muted')).toHaveText(String(count(`to_char(al.monitoring_month,'YYYY-MM')='${m}'`)))
-    expect(opts).toContain('2026-11')        // current month offered even though no data can exist yet
+    expect(opts).not.toContain('2026-11')    // no alerts in that month, so it is not offered
   })
 
   test('search: alert code, asset code and lake name; asset suggestions', async ({ page }) => {
@@ -120,33 +124,41 @@ test.describe('Alert queue', () => {
     await expect(fb(page, 'Search')).toHaveValue('')
   })
 
-  test('filters NOT available: change type, zone, cell, reverted/transient (FINDING)', async ({ page }) => {
+  test('change-type and reverted filters exist; zone and cell are API-only', async ({ page }) => {
     expect(await page.locator('.filterbar label').count()).toBeGreaterThan(4)
     const labels = await page.locator('.filterbar label').evaluateAll((ls) => ls.map((l) => l.firstChild?.textContent?.trim()))
     test.info().annotations.push({ type: 'finding', description: `filter controls: ${labels.join(', ')}` })
-    for (const missing of [/change type|type/i, /zone/i, /cell/i, /transient|revert/i]) {
-      expect(labels.some((l) => missing.test(l ?? ''))).toBe(false)
-    }
+    for (const present of [/^change$/i, /revert/i]) expect(labels.some((l) => present.test(l ?? ''))).toBe(true)
+    for (const missing of [/zone/i, /cell/i]) expect(labels.some((l) => missing.test(l ?? ''))).toBe(false)
+    await setQueue(page, 'Status', '')
+    await setQueue(page, 'Reverted', 'hide')
+    await expect(page.locator('.queue-head h2 .muted')).toHaveText(String(count(`al.candidate_state IS DISTINCT FROM 'TRANSIENT'`)))
+    await setQueue(page, 'Reverted', 'only')
+    await expect(page.locator('.queue-head h2 .muted')).toHaveText(String(count(`al.candidate_state = 'TRANSIENT'`)))
     // API does support zone even though UI doesn't
     const c = await apiAs('analyst')
     const r = await (await c.get('/alerts?zone=INSIDE_BUFFER&limit=1')).json()
     expect(r.total).toBe(count(`al.zone='INSIDE_BUFFER'`))
   })
 
-  test('queue rows do not indicate reverted/TRANSIENT alerts (FINDING)', async ({ page }) => {
+  test('reverted (TRANSIENT) alerts carry a badge and rank after live alerts (B3 fixed)', async ({ page }) => {
     await setQueue(page, 'Status', '')
+    // severity sort: no reverted alert among the first rows while live alerts remain
+    const live = count(`al.candidate_state IS DISTINCT FROM 'TRANSIENT'`)
+    const firstRows = await page.locator('.alert-list li').evaluateAll((ls) => ls.slice(0, 50).map((l) => l.classList.contains('is-reverted')))
+    if (live >= 50) expect(firstRows.every((r) => !r)).toBe(true)
+    await setQueue(page, 'Reverted', 'only')
     const transientInTop = sql(`SELECT alert_code FROM alert WHERE candidate_state='TRANSIENT'`).map((r) => r[0])
     const uiCodes = (await page.locator('.alert-list .ai-sub.muted').allTextContents()).map((t) => t.split(' · ')[0])
     const tr = uiCodes.filter((c) => transientInTop.includes(c))
     const firstTr = tr[0]
     const row = page.locator('.alert-list li', { hasText: firstTr })
-    await expect(row).not.toContainText(/revert|transient/i)
-    await row.screenshot({ path: shot('03-queue-row-transient-unflagged') })
-    test.info().annotations.push({ type: 'finding', description: `${tr.length}/200 visible rows are TRANSIENT (reverted) with no indicator` })
+    await expect(row).toContainText(/Reverted/)
+    await row.screenshot({ path: shot('03-queue-row-transient-flagged') })
+    test.info().annotations.push({ type: 'info', description: `${tr.length}/${uiCodes.length} visible rows are TRANSIENT and flagged` })
   })
 
-  test('BUG: rapid filter changes show stale results (no request cancellation / ordering)', async ({ page }) => {
-    test.fail(true, 'known bug: Workspace.tsx applies whichever /alerts response arrives last')
+  test('rapid filter changes never show stale results (M1 fixed: request cancellation)', async ({ page }) => {
     // Simulate network jitter: the earlier (all-statuses) request is answered 1.5 s late.
     await page.route('**/api/alerts?**', async (route) => {
       const u = route.request().url()
@@ -157,7 +169,7 @@ test.describe('Alert queue', () => {
     await fb(page, 'District').selectOption('Hyderabad') // fast request (10 rows) — fired immediately after
     await page.waitForTimeout(4000)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
-    await page.screenshot({ path: shot('03-BUG-stale-filter-race') })
+    await page.screenshot({ path: shot('03-stale-filter-race-fixed') })
     const shown = await page.locator('.queue-head h2 .muted').textContent()
     expect(shown).toBe(String(count(`a.district_name='Hyderabad'`)))
   })
