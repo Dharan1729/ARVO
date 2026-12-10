@@ -15,3 +15,7 @@ runs/
 e2e/test-results/
 e2e/.data/
 research/outputs/hmda_lakes.csv
+# e2e run output (logs, pid files, Playwright HTML report)
+e2e/logs/
+*.pid
+e2e/artifacts/html/
