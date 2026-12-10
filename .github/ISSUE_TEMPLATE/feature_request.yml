@@ -1,0 +1,55 @@
+name: Feature request
+description: Suggest an improvement or a new capability.
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. The most useful requests describe the problem and who has it (district officer,
+        field inspector, reviewer, GIS analyst, auditor, developer) before the solution.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Detection quality (ML / change engine)
+        - Data sources / registry
+        - Officer workflow / dashboard UI
+        - Field inspection / mobile
+        - Reports, dossiers, audit
+        - API / integrations (OGC, SSO)
+        - Deployment / operations
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard or impossible today, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What you would like to happen. Mockups or sketches are welcome for UI ideas.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: textarea
+    id: contracts
+    attributes:
+      label: Interfaces affected
+      description: Would this change a table, data layout, class taxonomy or API contract in docs/dev/CONTRACTS.md?
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this myself.

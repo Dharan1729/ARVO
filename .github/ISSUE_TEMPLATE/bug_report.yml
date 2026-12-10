@@ -1,0 +1,80 @@
+name: Bug report
+description: Something in the pipeline, API, dashboard or deployment does not work as documented.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. **Security problems must not be reported here**; use
+        [private vulnerability reporting](https://github.com/Dharan1729/ARVO/security/advisories/new) instead.
+        Please remove passwords, tokens and personal data from anything you paste.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Registry (llw/registry)
+        - Imagery (llw/imagery)
+        - ML / land-state model (llw/ml)
+        - Change engine (llw/change)
+        - API (llw/api)
+        - Dashboard (frontend)
+        - Database / migrations (db)
+        - Deployment (docker-compose, deploy/)
+        - Docs
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, including any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, API calls or clicks. Say whether you used the synthetic demo (`llw.api.dev_fixtures`) or real pilot data.
+      placeholder: |
+        1. .venv/bin/python -m llw.api.dev_fixtures
+        2. Sign in as officer and open DEMO-ALT-0002
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, request id or screenshots
+      description: API log lines, the `X-Request-ID` response header, browser console errors or screenshots.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `git rev-parse --short HEAD`, or the `code_version` field from `GET /health`.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python and Node versions, browser, Docker or local run, CPU/GPU.
+      placeholder: macOS 15 (Apple M4), Python 3.11.9, Node 22, Chrome 131, docker compose stack
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and the known bugs in e2e/REPORT.md.
+          required: true
+        - label: I removed passwords, tokens and personal data from this report.
+          required: true

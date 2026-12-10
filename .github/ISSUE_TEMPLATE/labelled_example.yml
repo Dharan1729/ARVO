@@ -1,0 +1,125 @@
+name: Labelled change example
+description: Contribute a verified example of real change (or a confirmed false alarm) for the evaluation set.
+title: "[Example]: "
+labels: ["labelled-example", "data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Verified examples are the most valuable contribution right now: ARVO has **no human-verified change
+        ground truth yet**, so detection accuracy cannot be measured. Confirmed *false* alarms are just as useful
+        as confirmed encroachments.
+
+        Please:
+        - Only submit what you have checked yourself, and say how.
+        - Do **not** include personal data: no names, phone numbers or photos of people, vehicles or house numbers,
+          and no ownership claims about individuals. Describe the land change, not the people involved.
+        - Only link evidence that you are allowed to share (your own photos, public imagery, public documents).
+        - Remember that ARVO alerts are suspected changes, not legal determinations. A label records what is
+          visible on the ground or in imagery, not who is at fault.
+  - type: input
+    id: alert
+    attributes:
+      label: Alert code or location
+      description: An ARVO alert code (e.g. ALR-2024-11-C03-0001), an asset code (TG-C03-0076), or WGS84 coordinates (lat, lon) of the change.
+      placeholder: "ALR-2024-11-C03-0001  or  17.5231, 78.4012"
+    validations:
+      required: true
+  - type: input
+    id: waterbody
+    attributes:
+      label: Waterbody or parcel
+      description: Lake / tank / kunta name, HMDA Lake ID or survey number, and mandal / district if known.
+  - type: input
+    id: before
+    attributes:
+      label: Before date
+      description: A date (or month) when the area was clearly in its earlier state.
+      placeholder: "2022-11"
+    validations:
+      required: true
+  - type: input
+    id: after
+    attributes:
+      label: After date
+      description: A date (or month) when the change was clearly present.
+      placeholder: "2024-11"
+    validations:
+      required: true
+  - type: dropdown
+    id: label
+    attributes:
+      label: Label
+      description: What actually changed in the area?
+      options:
+        - FILL (earth / debris dumped into the waterbody)
+        - BUILT (new structures, walls, roads, paving)
+        - AGRICULTURE (new cultivation inside the waterbody)
+        - VEGETATION (natural or seasonal vegetation change)
+        - WATER LEVEL (seasonal drawdown or flooding only)
+        - NO CHANGE (false alarm; cloud, shadow, misregistration, etc.)
+        - AUTHORISED WORK (desilting, bund repair, sanctioned project)
+        - OTHER (describe below)
+    validations:
+      required: true
+  - type: dropdown
+    id: zone
+    attributes:
+      label: Where is the change relative to the waterbody?
+      options:
+        - Inside the water spread / FTL
+        - In the buffer zone
+        - Adjacent, outside the buffer
+        - Not sure
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence links
+      description: |
+        Links to imagery or documents that show the change (e.g. dated high-resolution imagery, your own
+        geotagged photos, public news reports, public orders). Include the date of each item.
+      placeholder: |
+        - Sentinel-2 L2A 2022-11-19 vs 2024-11-18 (ARVO swipe view)
+        - Own site photo, 2025-01-12: <link>
+    validations:
+      required: true
+  - type: dropdown
+    id: verified-how
+    attributes:
+      label: How was it verified?
+      multiple: true
+      options:
+        - Site visit
+        - High-resolution imagery history (< 1 m)
+        - Sentinel-2 / Landsat imagery only
+        - Official record or order
+        - Local knowledge
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What you saw, how sure you are, the approximate extent, and anything that could mislead a detector (seasonal water, crops, cloud).
+    validations:
+      required: true
+  - type: dropdown
+    id: confidence
+    attributes:
+      label: Confidence
+      options:
+        - Certain
+        - Likely
+        - Unsure
+    validations:
+      required: true
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Data and licence
+      options:
+        - label: This report contains no personal data about land owners, occupants or other individuals.
+          required: true
+        - label: I have the right to share the linked evidence, and I agree that this label may be published as part of an open evaluation set under CC BY 4.0.
+          required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Dharan1729/ARVO/security/advisories/new
+    about: Please report security problems privately through GitHub private vulnerability reporting, not in a public issue.
+  - name: Contributing guide
+    url: https://github.com/Dharan1729/ARVO/blob/main/CONTRIBUTING.md
+    about: Development setup, the synthetic demo, tests and what we most want help with.

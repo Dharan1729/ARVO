@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata in this file."
+type: software
+title: "ARVO · Lake & Land Watch"
+abstract: >-
+  Open-source satellite surveillance for urban lakes and government land. ARVO turns free
+  Sentinel-1/2 imagery into reviewable, auditable encroachment alerts: a public-registry
+  reconciler, an imagery and land-state segmentation pipeline, a change engine with
+  persistence and monsoon-confirmation rules, and a case-management API and dashboard
+  with a hash-chained audit trail.
+authors:
+  - alias: Dharan1729
+repository-code: "https://github.com/Dharan1729/ARVO"
+url: "https://github.com/Dharan1729/ARVO"
+license: Apache-2.0
+version: 0.1.0
+date-released: "2026-12-10"
+keywords:
+  - remote sensing
+  - Sentinel-2
+  - Sentinel-1
+  - change detection
+  - lakes
+  - encroachment monitoring
+  - PostGIS
+  - FastAPI
