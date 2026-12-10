@@ -12,7 +12,7 @@ from llw.config import REPO_ROOT, settings as core_settings
 
 log = logging.getLogger("llw.api")
 
-_DEV_SECRET = "llw-dev-insecure-secret-change-me"
+DEFAULT_DB_PASSWORD = "llw_dev_pw"   # docker-compose / llw.config development default; refused in production
 
 
 class ApiSettings(BaseSettings):
@@ -22,13 +22,18 @@ class ApiSettings(BaseSettings):
     jwt_secret: str = ""                              # REQUIRED in production (HS256 key)
     jwt_issuer: str = "llw-api"
     jwt_ttl_min: int = 12 * 60                        # one working day
-    cookie_secure: bool = False                       # True behind TLS
+    cookie_secure: bool | None = None                 # default: True when env=production (HTTPS), else False
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_upload_mb: int = 15
     field_photo_max_distance_m: float = 100.0         # SA-4
-    login_max_failures: int = 8                       # per username+IP per window
+    login_max_failures: int = 8                       # per username+IP per window (in-process)
     login_window_s: int = 300
+    login_user_max_failures: int = 25                 # per username across all IPs per window (DB, all workers)
     log_json: bool = True
+
+    @property
+    def secure_cookie(self) -> bool:
+        return self.env == "production" if self.cookie_secure is None else self.cookie_secure
 
     @property
     def cors_list(self) -> list[str]:
@@ -53,11 +58,27 @@ def api_settings() -> ApiSettings:
     if not s.jwt_secret:
         if s.env == "production":
             raise RuntimeError("LLW_JWT_SECRET must be set when LLW_ENV=production")
-        log.warning("LLW_JWT_SECRET not set — using the insecure development secret")
-        s.jwt_secret = _DEV_SECRET
-    if s.env == "production" and len(s.jwt_secret) < 32:
-        raise RuntimeError("LLW_JWT_SECRET must be at least 32 characters in production")
+        # random per process: tokens cannot be forged from a public constant; sessions end on restart and are not
+        # shared between worker processes (set LLW_JWT_SECRET for that)
+        log.warning("LLW_JWT_SECRET not set: using a random per-process development secret "
+                    "(sessions end when the API restarts; set LLW_JWT_SECRET to keep them)")
+        s.jwt_secret = generate_secret()
+    if s.env == "production":
+        if len(s.jwt_secret) < 32:
+            raise RuntimeError("LLW_JWT_SECRET must be at least 32 characters in production")
+        if db_password_is_default():
+            raise RuntimeError("the database password is the public development default; set LLW_DB_PASSWORD "
+                               "(docker compose) / LLW_DB_URL before running with LLW_ENV=production")
     return s
+
+
+def db_password_is_default(url: str | None = None) -> bool:
+    from sqlalchemy.engine import make_url
+    try:
+        pw = make_url(url or core_settings().db_url).password
+    except Exception:  # noqa: BLE001
+        return False
+    return pw == DEFAULT_DB_PASSWORD
 
 
 def generate_secret() -> str:

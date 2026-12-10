@@ -57,41 +57,87 @@ def get_audit(entity: str | None = None, entity_id: str | None = None, actor: st
 
 
 def verify_chain() -> dict:
-    """Recompute every row hash and check the chain is a single unbroken linked list from GENESIS.
+    """Recompute every row hash and check the chain is one unbroken linked list from GENESIS.
 
-    The trigger hashes ``at::text``, whose rendering depends on the session TimeZone; we recompute in UTC
-    (the server default). Linking is checked by hash, not by event_id order, so concurrent inserts are fine.
+    * v1 rows (before migration 006) hash ``at::text``, whose rendering depends on the session TimeZone; they are
+      recomputed in UTC (the server default). v2 rows use a canonical UTC form and cover every column.
+    * Linking is checked by hash, not by event_id order.
+    * Forks: the pre-006 trigger could fork under concurrent inserts (QA B1). Migration 006 recorded each legacy
+      side row in a hash-chained REANCHOR event. A fork is accepted only if its extra child is listed there, still
+      verifies against its own hash, is a leaf, and predates the re-anchor; anything else fails verification.
+    * ``head_hash`` is the end of the walked chain; it is compared with ``audit_chain_head`` (truncation of the
+      newest rows shows up as a mismatch there, unless the head row was also rewritten by the DB owner).
     """
     with engine().begin() as c:
+        c.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))   # one snapshot for rows + head
         c.execute(text("SET LOCAL TimeZone = 'UTC'"))
-        res = c.execute(text("""
-            SELECT event_id, prev_hash, hash,
-                   encode(digest(prev_hash || coalesce(actor,'') || coalesce(entity,'') || coalesce(entity_id,'') ||
-                                 coalesce(action,'') || coalesce(before::text,'') || coalesce(after::text,'') ||
-                                 at::text, 'sha256'), 'hex') AS recomputed
-            FROM audit_event ORDER BY event_id""")).mappings().all()
+        v2 = bool(c.execute(text("SELECT to_regprocedure('audit_event_hash_v2(text,bigint,timestamptz,text,text,text,"
+                                 "text,text,jsonb,jsonb,inet,text)') IS NOT NULL")).scalar())
+        hv = "e.hash_version" if v2 else "1"
+        v2expr = ("audit_event_hash_v2(prev_hash, event_id, at, actor, actor_kind, entity, entity_id, action, before, "
+                  "after, client_ip, user_agent)") if v2 else "NULL"
+        res = c.execute(text(f"""
+            SELECT event_id, prev_hash, hash, {hv} AS hash_version, entity, action, after,
+                   CASE WHEN {hv} = 2 THEN {v2expr}
+                        ELSE encode(digest(prev_hash || coalesce(actor,'') || coalesce(entity,'') ||
+                                 coalesce(entity_id,'') || coalesce(action,'') || coalesce(before::text,'') ||
+                                 coalesce(after::text,'') || at::text, 'sha256'), 'hex') END AS recomputed
+            FROM audit_event e ORDER BY event_id""")).mappings().all()
+        head_row = c.execute(text("SELECT last_hash FROM audit_chain_head WHERE id")).scalar() \
+            if c.execute(text("SELECT to_regclass('audit_chain_head') IS NOT NULL")).scalar() else None
     n = len(res)
     tampered = [r["event_id"] for r in res if r["recomputed"] != r["hash"]]
-    hashes = {r["hash"]: r["event_id"] for r in res}
+    by_hash = {r["hash"]: r for r in res}
     genesis = [r["event_id"] for r in res if r["prev_hash"] == "GENESIS"]
-    dangling = [r["event_id"] for r in res if r["prev_hash"] != "GENESIS" and r["prev_hash"] not in hashes]
-    ref_count: dict[str, int] = {}
+    dangling = [r["event_id"] for r in res if r["prev_hash"] != "GENESIS" and r["prev_hash"] not in by_hash]
+    children: dict[str, list] = {}
     for r in res:
-        ref_count[r["prev_hash"]] = ref_count.get(r["prev_hash"], 0) + 1
-    forks = sorted(hashes[h] for h, k in ref_count.items() if k > 1 and h in hashes)
-    # walk from genesis
-    nxt = {r["prev_hash"]: r for r in res}
-    walked, cur = 0, "GENESIS"
-    while cur in nxt and walked <= n:
-        cur = nxt[cur]["hash"]
+        children.setdefault(r["prev_hash"], []).append(r)
+    # acknowledged legacy race side rows (only from verified REANCHOR events, only rows before the event)
+    acked: dict[int, str] = {}
+    anchors = []
+    for r in res:
+        if r["entity"] == "audit_chain" and r["action"] == "REANCHOR" and r["recomputed"] == r["hash"]:
+            anchors.append(r["event_id"])
+            for f in (r["after"] or {}).get("legacy_race_forks", []):
+                if int(f["event_id"]) < r["event_id"]:
+                    acked[int(f["event_id"])] = f["hash"]
+    forks, legacy = [], []
+    for h, kids in children.items():
+        if len(kids) < 2 or h not in by_hash:   # several GENESIS rows are reported via genesis_rows
+            continue
+        extra = [k for k in kids if not (acked.get(k["event_id"]) == k["hash"] and k["hash"] not in children
+                                         and k["recomputed"] == k["hash"])]
+        side = [k["event_id"] for k in kids if k not in extra]
+        if len(extra) <= 1:
+            legacy.extend(side)
+        else:
+            forks.append(by_hash[h]["event_id"])
+    legacy_set = set(legacy)
+    # walk the main chain from GENESIS, skipping acknowledged side rows
+    walked, cur, tail = 0, "GENESIS", None
+    while walked <= n:
+        nxt = [k for k in children.get(cur, []) if k["event_id"] not in legacy_set]
+        if len(nxt) != 1:
+            break
+        tail = nxt[0]
+        cur = tail["hash"]
         walked += 1
-    ok = n == 0 or (not tampered and not dangling and not forks and len(genesis) == 1 and walked == n)
+    head_hash = tail["hash"] if tail else None
+    head_mismatch = head_row is not None and head_hash is not None and head_row != head_hash
+    ok = n == 0 or (not tampered and not dangling and not forks and len(genesis) == 1
+                    and walked + len(legacy_set) == n and not head_mismatch)
     return {"ok": ok, "events": n, "walked_from_genesis": walked, "genesis_rows": genesis[:10],
             "hash_mismatch_event_ids": tampered[:100], "dangling_prev_hash_event_ids": dangling[:100],
-            "forked_at_event_ids": forks[:100], "head_hash": res[-1]["hash"] if res else None,
+            "forked_at_event_ids": sorted(forks)[:100],
+            "legacy_race_forks_acknowledged": len(legacy_set), "legacy_race_fork_event_ids": sorted(legacy_set)[:100],
+            "reanchor_event_ids": anchors, "head_hash": head_hash, "chain_head_table_hash": head_row,
+            "head_mismatch": head_mismatch,
             "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "note": "Detects modified or removed rows within the chain; truncation of the newest rows is only "
-                    "detectable against an externally anchored head_hash (publish it periodically)."}
+            "note": "Detects modified or removed rows within the chain. Legacy forks from the pre-006 trigger race are "
+                    "listed separately and accepted only as recorded by the hash-chained REANCHOR event. Truncation "
+                    "of the newest rows is detectable against audit_chain_head and, fully, only against an "
+                    "externally anchored head_hash (publish it periodically)."}
 
 
 @router.get("/audit/verify", summary="Recompute the audit hash chain and report integrity")

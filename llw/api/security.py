@@ -6,7 +6,11 @@
   ``_principal_from_token`` with OIDC token verification (JWKS, RS256) and map the IdP's role /
   jurisdiction claims onto :class:`Principal` — no route changes.
 * Jurisdiction scoping: ``Principal.scope_clause`` returns a SQL fragment + params restricting rows to the
-  user's districts/mandals (codes or names, case-insensitive). ADMIN, SENIOR_VIEWER and AUDITOR are statewide.
+  user's districts/mandals. Each ``user_jurisdiction.admin_code`` is resolved once, at login/token use, against
+  ``admin_unit``: an exact code, else a DISTRICT name, else a unique MANDAL name. Rows are then matched on
+  district/mandal **codes** only, so a mandal that shares its name with a district (e.g. Sangareddy) or with a
+  mandal elsewhere (e.g. Balanagar) never widens the scope. Entries that do not resolve (no admin_unit table
+  loaded) fall back to an exact district-name match. ADMIN, SENIOR_VIEWER and AUDITOR are statewide.
 """
 from __future__ import annotations
 
@@ -88,12 +92,42 @@ def decode_jwt(token: str, secret: str, issuer: str | None = None) -> dict:
     return claims
 
 
-def issue_token(username: str, roles: list[str]) -> tuple[str, int]:
+def issue_token(username: str, roles: list[str], sid: str | None = None) -> tuple[str, int]:
+    """New token. ``sid`` (session id) is shared by every token derived from one login (see /auth/session) so
+    that logout revokes all of them; ``jti`` is unique per token."""
+    import uuid
     s = api_settings()
     now = int(time.time())
     exp = now + s.jwt_ttl_min * 60
-    return encode_jwt({"sub": username, "roles": roles, "iat": now, "exp": exp, "iss": s.jwt_issuer},
-                      s.jwt_secret), exp
+    return encode_jwt({"sub": username, "roles": roles, "iat": now, "exp": exp, "iss": s.jwt_issuer,
+                       "jti": uuid.uuid4().hex, "sid": sid or uuid.uuid4().hex}, s.jwt_secret), exp
+
+
+def decode_token(token: str) -> dict:
+    s = api_settings()
+    return decode_jwt(token, s.jwt_secret, s.jwt_issuer)
+
+
+def session_revoked(sid: str | None) -> bool:
+    if not sid:
+        return False
+    with engine().connect() as c:
+        if not c.execute(text("SELECT to_regclass('revoked_session') IS NOT NULL")).scalar():
+            return False
+        return bool(c.execute(text("SELECT 1 FROM revoked_session WHERE sid = :s"), {"s": sid}).first())
+
+
+def revoke_session(claims: dict) -> None:
+    from datetime import datetime, timezone
+    sid = claims.get("sid")
+    if not sid:
+        return
+    with engine().begin() as c:
+        c.execute(text("""INSERT INTO revoked_session(sid, username, expires_at) VALUES (:s, :u, :e)
+                          ON CONFLICT (sid) DO NOTHING"""),
+                  {"s": sid, "u": claims.get("sub"),
+                   "e": datetime.fromtimestamp(int(claims.get("exp", 0)), tz=timezone.utc)})
+        c.execute(text("DELETE FROM revoked_session WHERE expires_at < now() - interval '1 day'"))
 
 
 # ----------------------------------------------------------------- principal
@@ -107,6 +141,12 @@ class Principal:
     department: str | None = None
     client_ip: str | None = None
     user_agent: str | None = None
+    jur_districts: list[str] = field(default_factory=list)   # resolved admin_unit codes (lower case)
+    jur_mandals: list[str] = field(default_factory=list)
+    jur_names: list[str] = field(default_factory=list)       # unresolved entries → district-name fallback
+    jur_mandal_parents: list[str] = field(default_factory=list)
+    token_sid: str | None = None
+    token_exp: int | None = None
 
     @property
     def statewide(self) -> bool:
@@ -120,9 +160,21 @@ class Principal:
         """SQL predicate restricting rows to the user's jurisdiction (``TRUE`` for statewide roles)."""
         if self.statewide:
             return "TRUE", {}
-        cols = [c for c in (district_code, district_name, mandal_code, mandal_name) if c]
-        ors = " OR ".join(f"lower({c}) = ANY(:_jur)" for c in cols)
-        return f"({ors})", {"_jur": [j.lower() for j in self.jurisdictions]}
+        ors, params = [], {}
+        if self.jur_districts:
+            ors.append(f"lower({district_code}) = ANY(:_jd)")
+            params["_jd"] = self.jur_districts
+        if self.jur_mandals and mandal_code:
+            ors.append(f"lower({mandal_code}) = ANY(:_jm)")
+            params["_jm"] = self.jur_mandals
+        if self.jur_names and district_name:
+            ors.append(f"lower({district_name}) = ANY(:_jn)")
+            params["_jn"] = self.jur_names
+        return (f"({' OR '.join(ors)})" if ors else "FALSE"), params
+
+    def district_codes_covered(self) -> set[str]:
+        """Districts (lower-case codes) this principal touches, incl. the parents of its mandals."""
+        return set(self.jur_districts) | set(self.jur_mandal_parents)
 
     def as_dict(self) -> dict:
         return {"username": self.username, "name": self.name, "roles": self.roles,
@@ -138,7 +190,40 @@ def load_principal(username: str) -> Principal | None:
             return None
         jur = c.execute(text("SELECT admin_code FROM user_jurisdiction WHERE user_id = :i ORDER BY 1"),
                         {"i": u["user_id"]}).scalars().all()
-    return Principal(u["username"], u["name"], list(u["roles"] or []), list(jur), u["designation"], u["department"])
+        res = resolve_jurisdictions(c, list(jur))
+    p = Principal(u["username"], u["name"], list(u["roles"] or []), list(jur), u["designation"], u["department"])
+    p.jur_districts, p.jur_mandals, p.jur_names, p.jur_mandal_parents = res
+    return p
+
+
+def resolve_jurisdictions(c, entries: list[str]) -> tuple[list[str], list[str], list[str], list[str]]:
+    """user_jurisdiction entries → (district codes, mandal codes, unresolved names, parent districts of mandals)."""
+    if not entries:
+        return [], [], [], []
+    if not c.execute(text("SELECT to_regclass('admin_unit') IS NOT NULL")).scalar():
+        return [], [], [e.lower() for e in entries], []
+    rows_ = c.execute(text("""
+        SELECT e AS raw,
+               coalesce(
+                 (SELECT jsonb_build_object('code', code, 'level', level, 'parent', parent_code) FROM admin_unit
+                  WHERE code = e AND level IN ('DISTRICT','MANDAL')),
+                 (SELECT jsonb_build_object('code', code, 'level', level, 'parent', parent_code) FROM admin_unit
+                  WHERE level = 'DISTRICT' AND lower(name) = lower(e) LIMIT 1),
+                 (SELECT jsonb_build_object('code', min(code), 'level', 'MANDAL', 'parent', min(parent_code))
+                  FROM admin_unit WHERE level = 'MANDAL' AND lower(name) = lower(e) HAVING count(*) = 1)) AS hit
+        FROM unnest(CAST(:e AS text[])) AS e"""), {"e": entries}).mappings().all()
+    dist, mand, names, parents = [], [], [], []
+    for r in rows_:
+        h = r["hit"]
+        if not h:
+            names.append(r["raw"].lower())
+        elif h["level"] == "DISTRICT":
+            dist.append(h["code"].lower())
+        else:
+            mand.append(h["code"].lower())
+            if h.get("parent"):
+                parents.append(h["parent"].lower())
+    return dist, mand, names, parents
 
 
 def _token_from_request(request: Request) -> str | None:
@@ -152,15 +237,18 @@ def _token_from_request(request: Request) -> str | None:
 
 
 def _principal_from_token(token: str) -> Principal:
-    s = api_settings()
     try:
-        claims = decode_jwt(token, s.jwt_secret, s.jwt_issuer)
+        claims = decode_token(token)
     except ValueError as e:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"invalid token: {e}",
                             headers={"WWW-Authenticate": "Bearer"}) from e
+    if session_revoked(claims.get("sid")):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid token: session ended (logged out)",
+                            headers={"WWW-Authenticate": "Bearer"})
     p = load_principal(claims["sub"])
     if p is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "user inactive or unknown")
+    p.token_sid, p.token_exp = claims.get("sid"), claims.get("exp")
     return p
 
 
@@ -205,3 +293,35 @@ def throttle_fail(key: str) -> None:
 
 def throttle_reset(key: str) -> None:
     _failures.pop(key, None)
+
+
+# ----------------------------------------------------------------- per-username failures (DB, all workers)
+def user_locked(username: str) -> bool:
+    s = api_settings()
+    with engine().connect() as c:
+        if not c.execute(text("SELECT to_regclass('login_failure') IS NOT NULL")).scalar():
+            return False
+        return bool(c.execute(text("""SELECT 1 FROM login_failure WHERE username = lower(:u) AND failures >= :n
+                                      AND window_start > now() - make_interval(secs => :w)"""),
+                              {"u": username, "n": s.login_user_max_failures, "w": s.login_window_s}).first())
+
+
+def user_fail(username: str, ip: str | None) -> None:
+    s = api_settings()
+    with engine().begin() as c:
+        if not c.execute(text("SELECT to_regclass('login_failure') IS NOT NULL")).scalar():
+            return
+        c.execute(text("""
+            INSERT INTO login_failure(username, failures, window_start, last_ip) VALUES (lower(:u), 1, now(), CAST(:ip AS inet))
+            ON CONFLICT (username) DO UPDATE SET
+              failures = CASE WHEN login_failure.window_start > now() - make_interval(secs => :w)
+                              THEN login_failure.failures + 1 ELSE 1 END,
+              window_start = CASE WHEN login_failure.window_start > now() - make_interval(secs => :w)
+                                  THEN login_failure.window_start ELSE now() END,
+              last_ip = EXCLUDED.last_ip"""), {"u": username[:100], "ip": ip, "w": s.login_window_s})
+
+
+def user_reset(username: str) -> None:
+    with engine().begin() as c:
+        if c.execute(text("SELECT to_regclass('login_failure') IS NOT NULL")).scalar():
+            c.execute(text("DELETE FROM login_failure WHERE username = lower(:u)"), {"u": username})

@@ -261,6 +261,44 @@ class TransitionIn(BaseModel):
     expected_status: str | None = Field(None, description="Optimistic concurrency: fail with 409 if status changed")
 
 
+ASSIGNABLE_ROLES = ("FIELD_INSPECTOR", "MONITORING_OFFICER")
+
+
+def assignable_users(conn, al: dict | None = None, caller: Principal | None = None) -> list[dict]:
+    """Active users who may receive field work: role FIELD_INSPECTOR / MONITORING_OFFICER whose own jurisdiction
+    covers the alert (``al``), or, for a listing, overlaps the caller's jurisdiction (all of them if statewide)."""
+    from llw.api.common import alert_scope
+    from llw.api.security import load_principal
+    cands = conn.execute(text("""SELECT username, name, designation, roles FROM app_user
+                                 WHERE active AND roles && CAST(:r AS text[]) ORDER BY username"""),
+                         {"r": list(ASSIGNABLE_ROLES)}).mappings().all()
+    out = []
+    for u in cands:
+        p = load_principal(u["username"])
+        if p is None:
+            continue
+        if al is not None:
+            sc, sp = alert_scope(p)
+            ok = bool(conn.execute(text(f"SELECT 1 FROM alert al JOIN asset a ON a.asset_id = al.asset_id "
+                                        f"WHERE al.alert_id = :i AND {sc}"), {"i": al["alert_id"], **sp}).first())
+        elif caller is not None and not caller.statewide:
+            ok = p.statewide or bool(p.district_codes_covered() & caller.district_codes_covered()
+                                     or set(p.jur_names) & set(caller.jur_names))
+        else:
+            ok = True
+        if ok:
+            out.append({"username": u["username"], "name": u["name"], "designation": u["designation"],
+                        "roles": list(u["roles"] or [])})
+    return out
+
+
+def check_assignee(conn, username: str, al: dict) -> None:
+    ok = {u["username"] for u in assignable_users(conn, al)}
+    if username not in ok:
+        raise HTTPException(422, f"{username} cannot be assigned this alert "
+                                 f"(needs an active {' / '.join(ASSIGNABLE_ROLES)} covering its jurisdiction)")
+
+
 def do_transition(code: str, body: TransitionIn, user: Principal) -> dict:
     to = body.to_status.upper()
     if to not in lifecycle.ALL_STATUSES:
@@ -283,28 +321,40 @@ def do_transition(code: str, body: TransitionIn, user: Principal) -> dict:
         if reason == "OTHER" and not (body.comment or "").strip():
             raise HTTPException(422, "comment required when reason_code is OTHER")
         sets, params = ["status = CAST(:to AS alert_status)", "updated_at = now()"], {"to": to, "i": al["alert_id"]}
+        comment = body.comment
         if to == "MERGED":
             if not body.merged_into or body.merged_into == code:
                 raise HTTPException(422, "merged_into (another alert_code) is required for MERGED")
             target = get_visible_alert(body.merged_into, user, conn=c)
+            # lock the target, then refuse closed/merged targets and cycles (A→B→…→A)
+            tstat = c.execute(text("SELECT status::text FROM alert WHERE alert_id = :t FOR UPDATE"),
+                              {"t": target["alert_id"]}).scalar()
+            if tstat in lifecycle.RESOLVED:
+                raise HTTPException(409, f"cannot merge into {body.merged_into}: it is {tstat}")
+            cycle = c.execute(text("""
+                WITH RECURSIVE chain(id, depth) AS (
+                    SELECT CAST(:t AS uuid), 0
+                    UNION ALL SELECT a.merged_into, chain.depth + 1 FROM alert a JOIN chain ON a.alert_id = chain.id
+                    WHERE a.merged_into IS NOT NULL AND chain.depth < 100)
+                SELECT EXISTS (SELECT 1 FROM chain WHERE id = :i)"""), {"t": target["alert_id"], "i": al["alert_id"]}).scalar()
+            if cycle:
+                raise HTTPException(409, "merge would create a cycle")
             sets.append("merged_into = :m")
             params["m"] = target["alert_id"]
+            comment = f"[merged into {body.merged_into}] {comment or ''}".strip()
         if to == "ASSIGNED_FIELD":
             if body.assignee:
-                if not c.execute(text("SELECT 1 FROM app_user WHERE username = :u AND active"),
-                                 {"u": body.assignee}).scalar():
-                    raise HTTPException(422, f"unknown assignee {body.assignee}")
+                check_assignee(c, body.assignee, al)
                 sets.append("assignee = :as")
                 params["as"] = body.assignee
+                comment = f"[assigned to {body.assignee}] {comment or ''}".strip()
             if body.due_at:
                 sets.append("due_at = :due")
                 params["due"] = body.due_at
+        # reason code and comment go into the hash-chained STATUS audit row (alert_audit trigger, migration 006)
+        c.execute(text("SELECT set_config('llw.reason_code', :r, true), set_config('llw.comment', :cm, true)"),
+                  {"r": reason or "", "cm": comment or ""})
         c.execute(text(f"UPDATE alert SET {', '.join(sets)} WHERE alert_id = :i"), params)
-        comment = body.comment
-        if to == "MERGED":
-            comment = f"[merged into {body.merged_into}] {comment or ''}".strip()
-        if to == "ASSIGNED_FIELD" and body.assignee:
-            comment = f"[assigned to {body.assignee}] {comment or ''}".strip()
         t = c.execute(text("""INSERT INTO alert_transition(alert_id, from_status, to_status, reason_code, comment, actor)
                               VALUES (:i, CAST(:f AS alert_status), CAST(:to AS alert_status), :r, :cm, :a)
                               RETURNING transition_id, at"""),

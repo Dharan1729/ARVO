@@ -34,7 +34,9 @@ def test_allowed_transition_writes_transition_and_audit_with_actor(api):
     aud = api.get("/audit", params={"entity": "alert", "entity_id": "DEMO-ALT-0001"}, headers=login(api, "auditor")).json()
     status_rows = [e for e in aud["items"] if e["action"] == "STATUS"]
     assert status_rows and status_rows[0]["actor"] == "officer"
-    assert status_rows[0]["before"] == {"status": "NEW"} and status_rows[0]["after"] == {"status": "TRIAGED"}
+    # reason code / comment are part of the hash-chained payload (security review 5)
+    assert status_rows[0]["before"] == {"status": "NEW"}
+    assert status_rows[0]["after"] == {"status": "TRIAGED", "comment": "fill visible"}
 
 
 def test_forbidden_transitions(api):

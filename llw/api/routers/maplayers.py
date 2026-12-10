@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
-from llw.api.common import asset_scope, feature_collection, parse_bbox
+from llw.api.common import asset_scope, feature_collection, get_visible_alert, parse_bbox
 from llw.api.dbutil import rows
-from llw.api.security import Principal, current_user
+from llw.api.security import Principal, current_user, require_roles
+from llw.db import engine
 
 router = APIRouter(tags=["assets"])
 
@@ -30,10 +31,15 @@ def boundaries(bbox: str = Query(..., description="minLon,minLat,maxLon,maxLat")
     return feature_collection(items, id_key="boundary_id", extra={"truncated": len(items) == limit})
 
 
-@router.get("/users", summary="Active users (for assignment), optionally filtered by role", tags=["auth"])
-def users(role: str | None = None, user: Principal = Depends(current_user)):
-    return rows("""SELECT username, name, designation, roles FROM app_user
-                   WHERE active AND (CAST(:r AS text) IS NULL OR :r = ANY(roles)) ORDER BY username""", {"r": role})
+@router.get("/users", summary="Users who can be assigned field work (desk roles only), scoped to the caller's "
+                           "jurisdiction or, with ?alert=, to that alert", tags=["auth"])
+def users(role: str | None = None, alert: str | None = None,
+          user: Principal = Depends(require_roles("MONITORING_OFFICER", "GIS_ANALYST"))):
+    from llw.api.routers.alerts import assignable_users
+    with engine().connect() as c:
+        al = get_visible_alert(alert, user, conn=c) if alert else None
+        out = assignable_users(c, al=al, caller=user)
+    return [u for u in out if not role or role.upper() in u["roles"]]
 
 
 @router.get("/meta/classes", summary="Land-state classes (ids, codes, colours) from config/classes.yaml", tags=["system"])

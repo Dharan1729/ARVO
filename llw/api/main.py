@@ -66,7 +66,7 @@ def create_app() -> FastAPI:
                                                       "evidence", "ogc", "system")])
     app.add_middleware(GZipMiddleware, minimum_size=2048)
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_list, allow_credentials=True,
-                       allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"],
+                       allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type", "X-LLW-Session"],
                        expose_headers=["X-Request-ID", "X-Verification-Code", "Content-Disposition"])
 
     @app.middleware("http")

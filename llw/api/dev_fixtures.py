@@ -519,8 +519,15 @@ def purge(data_dir: Path | None = None, quiet: bool = False) -> None:
         "DELETE FROM admin_unit WHERE code LIKE 'DEMO-%'",
     ]
     with tx(actor="demo-fixtures") as c:
+        # alert_transition is append-only (migration 006); DEMO rows only are removed, with the guard lifted inside
+        # this one transaction (requires table ownership, i.e. the dev/test role)
+        guard = c.execute(text("SELECT 1 FROM pg_trigger WHERE tgname = 'trg_alert_transition_immutable'")).first()
+        if guard:
+            c.execute(text("ALTER TABLE alert_transition DISABLE TRIGGER trg_alert_transition_immutable"))
         for s in stmts:
             c.execute(text(s))
+        if guard:
+            c.execute(text("ALTER TABLE alert_transition ENABLE TRIGGER trg_alert_transition_immutable"))
     for p in [data_dir / "ard" / CELL, data_dir / "products" / CELL, *(data_dir / "evidence").glob("DEMO-*"),
               *(data_dir / "cache" / "api" / "chips").glob("DEMO-*")]:
         shutil.rmtree(p, ignore_errors=True)
