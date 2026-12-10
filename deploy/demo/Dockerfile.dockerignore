@@ -1,0 +1,18 @@
+# BuildKit per-Dockerfile ignore for deploy/demo/Dockerfile. Keeps data/ (real imagery, evidence), research outputs,
+# e2e artefacts, venvs and node_modules out of the build context. Only code, config and migrations go in.
+**
+!llw/**
+!config/**
+!db/migrations/**
+!deploy/requirements-api.txt
+!deploy/demo/demo_users.py
+!deploy/demo/entrypoint.sh
+!deploy/demo/nginx.demo.conf
+!deploy/demo/demo_proxy.inc
+!frontend/**
+frontend/node_modules
+frontend/dist
+frontend/.env
+frontend/.env.*
+**/__pycache__
+**/*.pyc

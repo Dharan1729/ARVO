@@ -1,0 +1,33 @@
+# ARVO public demo on a single host: one self-contained container (PostGIS + API + nginx), SYNTHETIC data only.
+# Run from the repo root:
+#   docker compose -f deploy/demo/docker-compose.demo.yml -p arvo-demo up -d --build
+#   open http://localhost:8091            (user: demo / password: arvo-demo)
+#   docker compose -f deploy/demo/docker-compose.demo.yml -p arvo-demo down     # all demo state is discarded
+#
+# Deliberately NOT mounted: ./data (real imagery and evidence) and any .env with production secrets.
+services:
+  demo:
+    build:
+      context: ../..
+      dockerfile: deploy/demo/Dockerfile
+      args: { VITE_BASEMAP: "${DEMO_BASEMAP:-osm}" }
+    image: arvo-demo:latest
+    ports:
+      # Behind Caddy/nginx on the same VM use "127.0.0.1:8091:8080" (DEMO_BIND=127.0.0.1:8091).
+      - "${DEMO_BIND:-8091}:8080"
+    environment:
+      # Plain http://localhost works with secure cookies; set false only for plain-HTTP access via an IP/hostname.
+      LLW_COOKIE_SECURE: "${DEMO_COOKIE_SECURE:-true}"
+      # Set to X-Forwarded-For when a reverse proxy (Caddy, a PaaS edge) sits in front, so rate limits see clients.
+      DEMO_REAL_IP_HEADER: "${DEMO_REAL_IP_HEADER:-}"
+      DEMO_USER: "${DEMO_USER:-demo}"
+      DEMO_PASSWORD: "${DEMO_PASSWORD:-arvo-demo}"
+    # No volumes: every (re)start regenerates the database and fixtures from scratch.
+    tmpfs:
+      - /tmp
+    mem_limit: 1g
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]   # PostGIS init, gosu privilege drop, supervising child processes
+    restart: unless-stopped
