@@ -2,10 +2,9 @@ import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { apiAs, shot, sql, sql1, uiLogin, watch } from './helpers'
+import { PY, apiAs, shot, sql, sql1, uiLogin, watch } from './helpers'
 
 const ART = path.join(__dirname, '..', 'artifacts')
-const PY = '~/Desktop/ARVO/.venv/bin/python'
 /** Extract text from a PDF with pypdf (from the project venv). */
 function pdfText(file: string): { pages: number; text: string } {
   const out = execFileSync(PY, ['-I', '-c', `import sys,json,pypdf;r=pypdf.PdfReader(sys.argv[1]);print(json.dumps({"pages":len(r.pages),"text":"\\n".join(p.extract_text() or "" for p in r.pages)}))`, file], { encoding: 'utf8' })

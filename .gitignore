@@ -14,3 +14,4 @@ runs/
 *.tsbuildinfo
 e2e/test-results/
 e2e/.data/
+research/outputs/hmda_lakes.csv

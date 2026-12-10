@@ -1,36 +1,203 @@
-# Protecting Lakes and Government Land — Discovery, PRD & Technical Solutioning
+<div align="center">
 
-A discovery pack for the Telangana Government innovation challenge *"Protecting Lakes and Government Land"* (TISC). Official requirement: *a satellite-based monitoring solution to monitor lakes and government lands, identify new encroachments, and generate monthly alerts.*
+# ARVO · Lake & Land Watch
 
-Prepared 2026-11-06. All data claims are cited or measured. The scripts in [`research/`](research/) reproduce the measurements.
+**Open-source satellite surveillance for urban lakes and government land.**
+It turns free Sentinel-1/2 imagery into reviewable, auditable encroachment alerts, from pixels to a signed PDF dossier.
 
-## Documents
+[![CI](https://github.com/Dharan1729/ARVO/actions/workflows/ci.yml/badge.svg)](https://github.com/Dharan1729/ARVO/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-blue)
+![PostGIS](https://img.shields.io/badge/PostGIS-17-336791)
+![React 19](https://img.shields.io/badge/React-19-61dafb)
+![Status: pilot prototype](https://img.shields.io/badge/status-pilot%20prototype-orange)
 
-| # | Deliverable | File |
+<img src="docs/img/evidence-swipe.png" width="460" alt="Before/after swipe of a lake in Hyderabad with the detected change outlined">
+
+</div>
+
+---
+
+## Why this exists
+
+Hyderabad's lakes are filled in, built over and farmed into, one plot at a time. In practice this is usually discovered by a survey *after* the lake has lost its capacity. The data to catch it earlier is public, but nobody stitches it together:
+
+- **About 38,000 waterbody polygons** in Telangana's public ArcGIS services carry 2011 and 2023 encroachment statuses. In 2023, **31%** were marked with agricultural encroachment and **4%** with built-up encroachment.
+- **Official boundaries disagree.** The median IoU between government layers for the *same* lake is 0.36–0.58, so "inside the lake" depends on which map you trust.
+- **Free optical imagery is close to blind in the monsoon.** We measured 0–0.7 usable Sentinel-2 views per month in Jul–Sep, so a monthly alert system needs Sentinel-1 radar and must report *"no observation"* honestly.
+
+ARVO is built around one idea: **this is a case-management system with change detection inside it.** A satellite signal is a *suspected change*. It becomes a decision only after a human triages it, inspects it in the field and records the outcome, all on an append-only, hash-chained audit trail.
+
+> Every alert is a suspected change, **not a legal determination**. That disclaimer is carried in every API payload, screen and PDF.
+
+## What it does
+
+```mermaid
+flowchart LR
+  A[Public registries<br/>TGRAC · SoI · Jal Dharohar · HMDA] --> R[Registry<br/>reconcile + typed boundaries]
+  S[Sentinel-2 L2A<br/>Sentinel-1 RTC] --> I[Imagery<br/>STAC ingest · masking · harmonisation · co-registration]
+  I --> M[Land-state model<br/>UNet++ EfficientNet-B2 · ONNX]
+  R --> C
+  M --> C[Change engine<br/>baselines · persistence · monsoon confirmation · scoring]
+  C --> AL[Alerts + evidence chips]
+  AL --> W[Dashboard & API<br/>queue · map · swipe · lifecycle · audit · PDFs]
+  W --> H((Officer / field / reviewer))
+  H -->|labels| C
+```
+
+| Component | Path | What it does |
 |---|---|---|
-| 1 | Problem understanding | [docs/01-problem-understanding.md](docs/01-problem-understanding.md) |
-| 2 | Data-source assessment (with measured statistics) | [docs/02-data-source-assessment.md](docs/02-data-source-assessment.md) |
-| 3 | Product requirements document | [docs/03-prd.md](docs/03-prd.md) |
-| 4 | Technical solution architecture | [docs/04-solution-architecture.md](docs/04-solution-architecture.md) |
-| 5 | Model selection & experimentation | [docs/05-model-selection-and-experiments.md](docs/05-model-selection-and-experiments.md) |
-| 6 | Database & data model | [docs/06-data-model.md](docs/06-data-model.md) |
-| 7 | Implementation roadmap | [docs/07-roadmap.md](docs/07-roadmap.md) |
-| 8 | Pilot design | [docs/08-pilot-design.md](docs/08-pilot-design.md) |
-| 9 | Business & product viability | [docs/09-business-viability.md](docs/09-business-viability.md) |
-| 10 | Final recommendation | [docs/10-final-recommendation.md](docs/10-final-recommendation.md) |
-| — | References | [docs/references.md](docs/references.md) |
-| — | Measured outputs | [research/outputs/](research/outputs/) (`layers_summary.md`, `quality_summary.md`, `s2_availability_summary.md`, `jaldharohar_summary.md`, `hmda_lakes.csv`) |
+| **Registry** | [`llw/registry`](llw/registry) | Merges 7 public source layers into one asset register, with match scores, typed boundaries (`MAPPED`, `BUFFER_DERIVED`, …) and provenance for every geometry. Statewide run: 51k assets in 2 min 10 s. |
+| **Imagery** | [`llw/imagery`](llw/imagery) | STAC ingest of S2 L2A and S1 RTC onto a fixed 10 m grid. Includes SCL masking, processing-baseline harmonisation and co-registration QA. Pilot: 2,281 S2 + 1,196 S1 cell-dates, 0 failed tasks. |
+| **ML** | [`llw/ml`](llw/ml) | Per-date land-state segmentation into water, wet vegetation, vegetation, bare soil and built-up. Any `segmentation-models-pytorch` / HF SegFormer architecture can be swapped in through YAML. ONNX export has parity checks. Also includes a bitemporal change-detection zoo (FC-Siam, TinyCD, BIT). |
+| **Change engine** | [`llw/change`](llw/change) | Per-asset seasonal baselines, change tracks with a persistence state machine, a monsoon-confirmation rule for built-up/fill, zone classification (inside / buffer / adjacent), scoring and a per-cell alert budget. |
+| **API** | [`llw/api`](llw/api) | FastAPI + PostGIS. Covers 8 roles, jurisdiction scoping, a 14-state alert lifecycle, field inspections with photos, a hash-chained audit log, PDF dossiers with SHA-256 verification, and OGC API Features. |
+| **Dashboard** | [`frontend`](frontend) | React 19 + MapLibre. Alert queue, map, before/after swipe (true colour / land-state / SWIR), time series, overview KPIs and the monthly report. |
+| **Deploy** | [`deploy`](deploy), [`docker-compose.yml`](docker-compose.yml) | Single-VM stack (PostGIS, Martin vector tiles, API, nginx) that targets a 2 vCPU / 4 GB VM. |
 
-## Tag legend
-**[OFFICIAL]** in the challenge text · **[PROPOSED]** our requirement or design · **[FACT]** cited or measured · **[ASSUMPTION]** needs validation · **[HYPOTHESIS]** to be tested · **[UNKNOWN]** could not be established · **[ESTIMATE]** order of magnitude, to be measured.
+## Screenshots
 
-## Key findings
-1. **TGRAC's public ArcGIS service holds ~38k waterbody polygons statewide with 2011 and 2023 encroachment statuses.** In 2023: 64% Live, 31% agricultural encroachment, 4% built-up. This is the strongest data asset, but no licence or methodology is published. Agricultural statuses are often reversed between epochs (3,850 encroached → Live), so they are not reliable ground truth.
-2a. **Official waterbody boundaries disagree across government layers.** Median IoU between TGRAC layers, BaseLayers and the Survey of India layer is 0.36–0.58. "Inside the lake" depends on which boundary is used, so the system must carry typed boundaries with provenance.
-2. **Legal FTL and buffer boundaries are public only as scanned, non-georeferenced images**, and only for the ~3,000 HMDA-area lakes (1,352 with final notification). No public government-land parcel data exists in bulk.
-3. **Free optical imagery is essentially blind in Jul–Sep.** That means 0–0.7 usable Sentinel-2 observations per month, and 8–11 of 36 months in 2023–2025 had none (measured over three test areas). Monthly alerts therefore need Sentinel-1 SAR and explicit "no observation" reporting.
-4. **10 m imagery suits agricultural ingress and large fill (≥ ~0.1 ha), but not individual structures.** Urban encroachment needs ≤ 1 m imagery, ideally Cartosat via the department.
-5. The product is a **case-management system with change detection inside it**: suspected change → human verification → recorded decision. Satellite evidence alone does not establish legal encroachment.
+| Officer workspace | Monthly report |
+|---|---|
+| ![Alert queue and map](docs/img/workspace.png) | ![Monthly report](docs/img/monthly-report.png) |
 
-## Running the research scripts
-See [research/README.md](research/README.md).
+<details>
+<summary>Pilot area: 5 cells, 571 lakes around Hyderabad</summary>
+
+![Pilot map](docs/img/pilot-map.png)
+</details>
+
+## Results so far
+
+Everything below was measured on the pilot: **5 cells, 525 km², 571 lakes** (urban, peri-urban and rural), with imagery from 2019 to 2026.
+
+### Land-state segmentation (Sentinel-2, 10 m)
+
+The split is spatially blocked: the model trains on 3 cells, validates on a rural cell and is **tested on the held-out urban cell**, the hardest one.
+
+| Method | Test mIoU (urban, held out) | Val mIoU (rural) | Test OA |
+|---|---|---|---|
+| **UNet++ EfficientNet-B2** (default) | **0.669** | **0.718** | 0.863 |
+| SegFormer-B0 | 0.643 | 0.672 | 0.857 |
+| Spectral-index baseline, tuned thresholds | 0.424 | 0.526 | 0.682 |
+| Spectral-index baseline, literature thresholds | 0.345 | 0.347 | 0.580 |
+
+Per-class test IoU: water 0.70 · wet vegetation 0.59 · vegetation 0.79 · bare soil 0.48 · built-up 0.79. ONNX Runtime on CPU takes 1.4 s per cell-date, with 100% class agreement against PyTorch. Full tables, per-season results and the model card are in [`llw/ml/README.md`](llw/ml/README.md).
+
+> ⚠️ **These are agreement scores against weak labels** (cleaned ESA WorldCover 2021), not against hand-labelled ground truth. The fill class has no label source yet and is not trained.
+
+### Change detection
+
+There is **no measured accuracy yet**, because no human-verified change labels exist. What we *can* report are operational numbers from a calibration sweep ([`docs/dev/change-calibration-2026-11.md`](docs/dev/change-calibration-2026-11.md)):
+
+- Requiring built-up/fill changes to **survive a monsoon** cut would-be alerts by 67% and the share that later reverted from 71% to 44%. The trade-off is a median ~10 months from first detection to alert, partly offset by provisional alerts for high-severity changes.
+- On a manual review of 12 alerts against 10 m imagery, 1 was clearly real (new fill with structures), several were inconclusive and several were false positives. 10 m pixels cannot resolve individual buildings. That is a stated limit of the free-imagery tier, not a bug.
+
+The next milestone is a hand-labelled evaluation set, so we can report precision@k (see [Roadmap](#roadmap)).
+
+### Engineering
+
+| | |
+|---|---|
+| Python tests | **169 passing** (`pytest`) |
+| End-to-end tests | 93 Playwright tests across 12 specs. Last full run: 92 passed. The QA report is in [`e2e/REPORT.md`](e2e/REPORT.md) |
+| API latency | Tens of ms per call. The one exception is the full-map GeoJSON (~0.9 s) |
+| Codebase | ~14k lines of Python, ~1.7k lines of TypeScript |
+
+## Quick start (synthetic demo, no satellite downloads)
+
+You need Docker, Python 3.11 and Node 20+.
+
+```bash
+git clone https://github.com/Dharan1729/ARVO.git && cd ARVO
+
+# 1. Database (PostGIS, migrations applied on first boot)
+docker compose up -d db
+
+# 2. Python env
+python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+
+# 3. Synthetic demo data: a separate DB "llw_demo" with 6 lakes, 6 alerts and generated imagery
+.venv/bin/python -m llw.api.dev_fixtures
+
+# 4. API (OpenAPI docs at http://localhost:8000/docs)
+LLW_DB_URL=postgresql+psycopg://llw:llw_dev_pw@localhost:5433/llw_demo \
+  .venv/bin/uvicorn llw.api.main:app --port 8000
+
+# 5. Dashboard at http://localhost:5173
+cd frontend && npm install && npm run dev
+```
+
+Log in as `officer`, `reviewer`, `auditor`, etc. with the dev-only password `LLW-demo-2026` (see [`llw/api/README.md`](llw/api/README.md#demo-users-development-only--password-llw-demo-2026)). Never use these accounts in production. The API refuses to start in production without `LLW_JWT_SECRET`.
+
+## Running the real pipeline
+
+The real pipeline downloads public data (~50 GB of imagery for the 5 pilot cells) and runs on a laptop. It was developed on an Apple M4 with PyTorch MPS; CUDA is not required.
+
+```bash
+.venv/bin/python -m llw.registry.cli all --scope pilot                         # asset registry
+.venv/bin/python -m llw.imagery.cli ingest --cells all --sensor s2 --start 2019-01-01 --end 2026-10-31
+.venv/bin/python -m llw.imagery.cli ingest --cells all --sensor s1 --start 2019-01-01 --end 2026-10-31
+.venv/bin/python -m llw.ml.labels                                              # weak labels
+.venv/bin/python -m llw.ml.train --config unetpp_effb2_s2                      # ~70 min on M4
+.venv/bin/python -m llw.ml.infer --model data/models/unetpp_effb2_s2/v1 --cells all
+.venv/bin/python -m llw.change.cli replay --mode ml --from 2023-01 --to 2026-10
+.venv/bin/python -m llw.change.cli evidence --mode ml
+.venv/bin/python -m llw.change.evaluate report                                 # -> data/eval/change_report.md
+```
+
+Each component's README documents its design, measured results and known issues.
+
+## Repository layout
+
+```
+llw/            Python package: registry · imagery · ml · change · api
+frontend/       React + MapLibre dashboard
+db/migrations/  PostGIS schema (append-only audit, lifecycle, provenance)
+config/         Pilot AOIs, class taxonomy, change-engine and model configs
+deploy/         Dockerfiles, nginx, Caddy, backup script
+e2e/            Playwright suite + QA report and screenshots
+research/       Reproducible source probes behind the data assessment
+docs/           Discovery pack: problem, data, PRD, architecture, models, pilot, business
+tests/          pytest suite
+```
+
+## Design documents
+
+| # | Document |
+|---|---|
+| 1 | [Problem understanding](docs/01-problem-understanding.md) |
+| 2 | [Data-source assessment (with measured statistics)](docs/02-data-source-assessment.md) |
+| 3 | [Product requirements](docs/03-prd.md) |
+| 4 | [Solution architecture](docs/04-solution-architecture.md) |
+| 5 | [Model selection & experiments](docs/05-model-selection-and-experiments.md) |
+| 6 | [Data model](docs/06-data-model.md) |
+| 7 | [Roadmap](docs/07-roadmap.md) |
+| 8 | [Pilot design](docs/08-pilot-design.md) |
+| 9 | [Business viability](docs/09-business-viability.md) |
+| 10 | [Final recommendation](docs/10-final-recommendation.md) |
+| — | [Engineering contracts](docs/dev/CONTRACTS.md) · [References](docs/references.md) |
+
+## Roadmap
+
+- [ ] **Ground truth:** a hand-labelled change evaluation set (~200–300 alerts checked against high-resolution history) so we can report precision@k and false alerts per 100 lakes per month
+- [ ] Fix the QA blockers in [`e2e/REPORT.md`](e2e/REPORT.md): the audit-chain race, inside-area overstatement, unmarked reverted alerts and queue paging
+- [ ] Jurisdiction-filtered vector tiles
+- [ ] Train the fill class; leave-one-cell-out and temporal hold-out evaluation
+- [ ] Foundation-model backbones (Prithvi-EO-2.0, Clay, DOFA) through [`llw/ml/models/foundation.py`](llw/ml/models/foundation.py)
+- [ ] High-resolution / drone tier for building-level change and drains
+- [ ] Field PWA with offline tiles; SMS/email notifications
+
+## Data sources & attribution
+
+- Contains modified **Copernicus Sentinel** data (2019–2026), accessed through Microsoft Planetary Computer and AWS Earth Search.
+- **ESA WorldCover 2021** (CC BY 4.0) was used for weak training labels.
+- Basemap © **OpenStreetMap** contributors.
+- Waterbody registries come from public Telangana Remote Sensing Applications Centre (TGRAC) ArcGIS services, Survey of India, Jal Dharohar and the HMDA lakes portal. **No licence is published for these, so this repository does not redistribute the raw layers.** [`research/`](research) contains the scripts to fetch them yourself.
+
+## Contributing
+
+Issues and PRs are welcome, especially labelled change examples, new model backbones and UI work for non-GIS users. Before changing a component interface, read [`docs/dev/CONTRACTS.md`](docs/dev/CONTRACTS.md). Run `pytest` and `npm run build` in `frontend/` before opening a PR.
+
+## License
+
+_To be added._

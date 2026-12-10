@@ -1,14 +1,14 @@
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { apiAs, fb, freshAlerts, resetFilters, shot, sql, sql1, uiLogin } from './helpers'
+import { ROOT, apiAs, fb, freshAlerts, resetFilters, shot, sql, sql1, uiLogin } from './helpers'
 
 // Mutates llw_e2e only. Picks untouched NEW alerts each run so the spec is re-runnable.
 test.describe.configure({ mode: 'serial' })
 
 const status = (code: string) => sql1(`SELECT status FROM alert WHERE alert_code='${code}'`)
 const PHOTO = (() => {
-  const dir = './e2e/.data/evidence'
+  const dir = path.join(ROOT, 'e2e', '.data', 'evidence')
   const d = fs.readdirSync(dir)[0]
   return path.join(dir, d, fs.readdirSync(path.join(dir, d)).find((f) => f.startsWith('chip_after'))!)
 })()
@@ -92,8 +92,8 @@ test.describe('Lifecycle', () => {
     await page.locator('.panel').screenshot({ path: shot('06-inspection-saved') })
     // uploaded file landed in the isolated data dir, not in data/
     const uri = sql1(`SELECT e.uri FROM evidence_item e JOIN alert al USING(alert_id) WHERE al.alert_code='${A}' AND kind='FIELD_PHOTO'`)!
-    expect(fs.existsSync(path.join('./e2e/.data', uri))).toBe(true)
-    expect(fs.existsSync(path.join('./data', uri))).toBe(false)
+    expect(fs.existsSync(path.join(ROOT, 'e2e', '.data', uri))).toBe(true)
+    expect(fs.existsSync(path.join(ROOT, 'data', uri))).toBe(false)
     await transition(page, A, 'Field visit done')
     expect(status(A)).toBe('FIELD_VERIFIED')
     // Reviewer: review + decision

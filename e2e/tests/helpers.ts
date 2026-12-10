@@ -6,13 +6,16 @@ export const PASSWORD = 'LLW-demo-2026'
 export const API = process.env.LLW_E2E_API ?? 'http://localhost:8011'
 export const USERS = ['admin', 'analyst', 'officer', 'officer2', 'inspector', 'reviewer', 'senior', 'auditor'] as const
 export type Username = typeof USERS[number]
+/** Repo root and project venv python (override with LLW_PYTHON). */
+export const ROOT = path.resolve(__dirname, '..', '..')
+export const PY = process.env.LLW_PYTHON ?? path.join(ROOT, '.venv', 'bin', 'python')
 export const SHOTS = path.join(__dirname, '..', 'screenshots')
 export const shot = (name: string) => path.join(SHOTS, `${name}.png`)
 
 /** Run SQL on the isolated llw_e2e DB and return rows as arrays of strings (psql -At). */
 export function sql(q: string): string[][] {
   // Direct psycopg connection to localhost:5433/llw_e2e (docker exec hung intermittently and blocked the worker)
-  const out = execFileSync('~/Desktop/ARVO/.venv/bin/python', ['-I', path.join(__dirname, '..', 'sqlq.py'), q],
+  const out = execFileSync(PY, ['-I', path.join(__dirname, '..', 'sqlq.py'), q],
     { encoding: 'utf8', timeout: 45_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] })
   return out.replace(/\n$/, '').split('\n').filter((l) => l.length).map((l) => l.split('\t'))
 }
