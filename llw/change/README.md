@@ -121,7 +121,7 @@ Monitoring starts the day after the reference period ends.
 
 * **FILL**: bright signature, rare for this calendar month in the reference (< 20 %, so a naturally bright dry bed
   is seasonal), on a max-extent or historically W/WV/V pixel, and now S/F/I. This is the F transition.
-* **BUILT**: now I on a pixel built in < 20 % of reference observations.
+* **BUILT**: now I on a pixel built in < 10 % of reference observations.
 * **AGRI_INGRESS**: now V on a pixel *historically wet this calendar month*. Dry-season cultivation of a normally
   dry bed is therefore never flagged, which matches the TGRAC finding that agricultural statuses reverse
   (docs/02 §2.3a).
@@ -130,7 +130,7 @@ Monitoring starts the day after the reference period ends.
 
 **6. Monthly decision.**
 
-* A pixel is flagged when it is flagged in ≥ 50 % of its valid S2 observations that month (S1 decides only where S2
+* A pixel is flagged when it is flagged in ≥ 60 % of its valid S2 observations that month (S1 decides only where S2
   saw nothing). Its type is the most-supported type.
 * Pixels in the shoreline band need ≥ 2 supporting observations.
 * **Drought guard:** if ≥ 80 % of an asset's expected-wet area is dry, the drying is basin-wide. WATER_LOSS and
@@ -153,7 +153,7 @@ Monitoring starts the day after the reference period ends.
 
 **8. State machine** (`change_candidate.state`):
 
-* NEW → PERSISTENT at ≥ k = 2 supporting observations spanning ≥ d = 10 days (FR-C6). PERSISTENT → ALERTED at
+* NEW → PERSISTENT at ≥ k = 3 supporting observations spanning ≥ d = 30 days (FR-C6). PERSISTENT → ALERTED at
   month close.
 * NEW followed by one contradiction, or PERSISTENT/ALERTED followed by 2 consecutive contradictions, becomes
   TRANSIENT. A NEW track with no support for 120 days also becomes TRANSIENT.

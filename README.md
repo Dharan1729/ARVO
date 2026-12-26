@@ -3,7 +3,7 @@
 # ARVO · Lake & Land Watch
 
 **Open-source satellite surveillance for urban lakes and government land.**
-It turns free Sentinel-1/2 imagery into reviewable, auditable encroachment alerts, from pixels to a signed PDF dossier.
+It turns free Sentinel-1/2 imagery into reviewable, auditable alerts of suspected change, from pixels to a PDF dossier anyone can verify by its SHA-256.
 
 [![CI](https://github.com/Dharan1729/ARVO/actions/workflows/ci.yml/badge.svg)](https://github.com/Dharan1729/ARVO/actions/workflows/ci.yml)
 ![Python 3.11](https://img.shields.io/badge/python-3.11-blue)
@@ -11,7 +11,9 @@ It turns free Sentinel-1/2 imagery into reviewable, auditable encroachment alert
 ![React 19](https://img.shields.io/badge/React-19-61dafb)
 ![Status: pilot prototype](https://img.shields.io/badge/status-pilot%20prototype-orange)
 
-<img src="docs/img/demo.gif" width="900" alt="Opening an alert, swiping before/after true colour and land-state imagery, then returning to the alert map">
+<img src="docs/img/workspace.png" width="900" alt="Officer workspace with synthetic data: alert queue on the left, lake boundary and changed area on the map, before/after imagery on the right">
+
+<sub>Officer workspace, running on the bundled synthetic data.</sub>
 
 </div>
 
@@ -25,7 +27,15 @@ Hyderabad's lakes are filled in, built over and farmed into, one plot at a time.
 - **Official boundaries disagree.** The median IoU between government layers for the *same* lake is 0.36–0.58, so "inside the lake" depends on which map you trust.
 - **Free optical imagery is close to blind in the monsoon.** We measured 0–0.7 usable Sentinel-2 views per month in Jul–Sep, so a monthly alert system needs Sentinel-1 radar and must report *"no observation"* honestly.
 
-ARVO is built around one idea: **this is a case-management system with change detection inside it.** A satellite signal is a *suspected change*. It becomes a decision only after a human triages it, inspects it in the field and records the outcome, all on an append-only, hash-chained audit trail.
+ARVO is built around one idea: **this is a case-management system with change detection inside it.** Three claims are easy to confuse, and the system keeps them apart:
+
+| Level | The claim | Who can make it |
+|---|---|---|
+| **L1** | The ground changed | Satellites, with stated confidence |
+| **L2** | The change may be unauthorised | A person, comparing it with a boundary of known provenance |
+| **L3** | This is encroachment | The competent authority, after field verification |
+
+A satellite signal enters at L1 as a *suspected change*. It moves up only when a human triages it, inspects it in the field and records the outcome, all on an append-only, hash-chained audit trail.
 
 > Every alert is a suspected change, **not a legal determination**. That disclaimer is carried in every API payload, screen and PDF.
 
@@ -56,9 +66,9 @@ flowchart LR
 
 ## Screenshots
 
-| Officer workspace | Monthly report |
-|---|---|
-| ![Alert queue and map](docs/img/workspace.png) | ![Monthly report](docs/img/monthly-report.png) |
+All screenshots use the synthetic demo data that ships with the repository.
+
+![Overview page: open alerts, ageing, status and district scorecard, on synthetic data](docs/img/overview.png)
 
 <details>
 <summary>Pilot area: 5 cells, 571 lakes around Hyderabad</summary>
@@ -74,7 +84,7 @@ Full methods, tables and reproduction commands are in **[docs/eval/RESULTS.md](d
 
 ### Land-state segmentation (Sentinel-2, 10 m)
 
-The split is spatially blocked. The default model trains on 3 cells, validates on a rural cell and is **tested on the held-out urban cell**, the hardest one.
+The split is spatially blocked. The default model trains on 3 cells, validates on a rural cell and is **tested on the held-out urban cell**, whose dense built-up edges matter most for encroachment.
 
 | Method | Test mIoU (urban, held out) | Val mIoU (rural) | Test OA |
 |---|---|---|---|
@@ -90,7 +100,7 @@ The split is spatially blocked. The default model trains on 3 cells, validates o
 | Calibration (test cell) | ECE 0.039, mildly over-confident. Temperature scaling does not fix it, which points to domain shift. |
 | ONNX Runtime, CPU | 1.4 s per cell-date, 100% class agreement with PyTorch |
 
-Weights: [**models-v1 release**](https://github.com/Dharan1729/ARVO/releases/tag/models-v1).
+Weights for the default model: [**models-v1 release**](https://github.com/Dharan1729/ARVO/releases/tag/models-v1). The SegFormer comparison weights are not distributed, because the pretrained encoder they start from is licensed for non-commercial use; the training config is in [`config/ml`](config/ml).
 
 > ⚠️ **These are agreement scores against weak labels** (cleaned ESA WorldCover 2021), not hand-labelled ground truth. The fill class has no label source yet and is not trained.
 
@@ -111,7 +121,7 @@ There is **no measured precision yet**, because no human-verified change labels 
 
 | | |
 |---|---|
-| Python tests | **193 passing** (`pytest`), plus CI on every push |
+| Python tests | **183 passing**, 10 skipped without downloaded imagery (`pytest`), plus CI on every push |
 | End-to-end tests | **93/93 passing** (Playwright, 12 specs: auth, jurisdiction, queue, map, evidence, lifecycle, audit, reports, OGC, responsive, quality). The original QA report and the re-run are in [`e2e/REPORT.md`](e2e/REPORT.md). |
 | Security | Full-codebase security and correctness review. All high and medium findings are fixed: tiles serve only the boundary view through a read-only role, ports bind to loopback, the production config fails closed, the audit hash chain is serialised and covers every column, and sessions are revocable. |
 | Codebase | ~15.5k lines of Python, ~1.7k lines of TypeScript |
@@ -195,6 +205,7 @@ tests/          pytest suite
 - [ ] **Ground truth:** a hand-labelled change evaluation set (~200–300 alerts checked against high-resolution history) so we can report precision@k and false alerts per 100 lakes per month
 - [x] Fix the QA blockers in [`e2e/REPORT.md`](e2e/REPORT.md): the audit-chain race, inside-area overstatement, unmarked reverted alerts and queue paging
 - [x] Leave-one-cell-out, temporal hold-out and calibration evaluation ([results](docs/eval/RESULTS.md))
+- [ ] Per-sensor evidence in the change engine, so radar can veto an optical water-loss signal
 - [ ] Train the fill class (needs a label source)
 - [ ] Jurisdiction-filtered vector tiles for alert layers (tiles currently serve registry boundaries only)
 - [ ] Separate least-privilege DB role for the API
@@ -217,4 +228,4 @@ A read-only public demo that uses only synthetic data can be self-hosted from [`
 
 ## License
 
-[Apache License 2.0](LICENSE). Third-party data keeps its own terms (see above). Model weights were trained on Copernicus Sentinel-2 data with labels derived from ESA WorldCover 2021 (CC BY 4.0); keep that attribution when you redistribute them.
+[Apache License 2.0](LICENSE); data and model attributions are in [NOTICE](NOTICE). Third-party data keeps its own terms (see above). Model weights were trained on Copernicus Sentinel-2 data with labels derived from ESA WorldCover 2021 (CC BY 4.0); keep that attribution when you redistribute them.

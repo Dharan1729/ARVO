@@ -21,7 +21,7 @@ Access date for all web sources: 2026-11-06 unless noted.
 | Statement | "The government is looking for a satellite-based monitoring solution to monitor lakes and government lands, identify new encroachments, and generate monthly alerts." | [OFFICIAL] |
 | Advertised benefits | Contract opportunities, real-world pilot, government networking, summit showcase, mentorship/investor access | [OFFICIAL] — *platform benefits, not procurement commitments* |
 
-**Verification caveat [FACT]:** the problem-statement page (`login required`) is behind a login; an unauthenticated fetch returns only the sign-in page. The statement above is quoted from that page and could not be re-read without signing in. Any additional details on the gated page (evaluation criteria, timelines, data provided by the department, the sponsoring department's name) are **[UNKNOWN]** to this analysis. **Action:** the team should copy the full gated page (including FAQs, submission format, judging rubric) into `docs/` before final submission.
+**Verification caveat [FACT]:** the problem-statement page (`login required`) is behind a login; an unauthenticated fetch returns only the sign-in page. The statement above is quoted from that page and could not be re-read without signing in. Any additional details on the gated page (evaluation criteria, timelines, data provided by the department, the sponsoring department's name) are **[UNKNOWN]** to this analysis.
 
 ### What the official statement actually asks for — and only that
 

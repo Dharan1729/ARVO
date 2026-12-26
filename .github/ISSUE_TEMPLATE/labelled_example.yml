@@ -21,8 +21,8 @@ body:
     id: alert
     attributes:
       label: Alert code or location
-      description: An ARVO alert code (e.g. ALR-2024-11-C03-0001), an asset code (TG-C03-0076), or WGS84 coordinates (lat, lon) of the change.
-      placeholder: "ALR-2024-11-C03-0001  or  17.5231, 78.4012"
+      description: An ARVO alert code (e.g. ALR-YYYY-MM-C03-0001), an asset code (e.g. TG-C03-0001), or WGS84 coordinates (lat, lon) of the change.
+      placeholder: "ALR-YYYY-MM-C03-0001  or  17.0000, 78.0000"
     validations:
       required: true
   - type: input

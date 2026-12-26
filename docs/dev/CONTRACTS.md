@@ -7,7 +7,7 @@ Every component (registry, imagery, ml, change, api/frontend) **must** follow th
 - DB: PostGIS in Docker (`docker compose up -d db`; schema = `001_schema.sql` + `002_registry.sql`, which `python -m llw.registry.cli migrate` applies), DSN from `llw.config.settings().db_url` (`postgresql+psycopg://llw:llw_dev_pw@localhost:5433/llw`). Schema: `db/migrations/001_schema.sql`. Add schema changes as new files `db/migrations/0NN_*.sql`, idempotent (`IF NOT EXISTS`), and apply with `docker compose exec -T db psql -U llw -d llw -f /docker-entrypoint-initdb.d/0NN_*.sql`.
 - Shared helpers: `llw.config.settings()`, `llw.db.engine()/tx()/start_run()/finish_run()`, `llw.grid.load_pilot_cells()` → `Cell` objects (fixed grid, EPSG:32644, 10 m).
 - Reference hardware: Apple M4, 24 GB unified memory, PyTorch MPS. No CUDA required.
-- Raw public sources (already downloaded): `research/outputs/raw/*.gpkg` (TGRAC/BaseLayers), `research/outputs/raw/jaldharohar/*.kml`, `research/outputs/hmda_lakes.csv`. See `docs/02-data-source-assessment.md` for what each contains and its quality issues.
+- Raw public sources (not in the repository; fetch them with the scripts in `research/`): `research/outputs/raw/*.gpkg` (TGRAC/BaseLayers), `research/outputs/raw/jaldharohar/*.kml`, `research/outputs/hmda_lakes.csv`. See `docs/02-data-source-assessment.md` for what each contains and its quality issues.
 - Tests: `tests/test_<component>_*.py`, runnable with `.venv/bin/pytest -q`.
 
 ## 1. Classes

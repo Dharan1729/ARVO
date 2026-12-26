@@ -1,0 +1,16 @@
+ARVO · Lake & Land Watch
+Copyright 2026 Dharan Datta Yadlapalli
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Data and model attributions
+---------------------------
+- Contains modified Copernicus Sentinel data (2019-2026), accessed through Microsoft Planetary Computer and
+  AWS Earth Search.
+- Training labels for the released model weights are derived from ESA WorldCover 2021 v200
+  (c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by the ESA
+  WorldCover consortium. Licensed under CC BY 4.0. The labels were cleaned and remapped to the ARVO classes.
+- Map data (c) OpenStreetMap contributors, available under the Open Database License (ODbL).
+- Waterbody registries are read from public Telangana and national government services. No licence is published
+  for them, so the raw layers are not redistributed here; research/ holds the scripts that fetch them, together
+  with summary statistics.

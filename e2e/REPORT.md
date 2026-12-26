@@ -2,14 +2,17 @@
 
 _Run: 2026-11-08. Playwright suite in `e2e/` with 93 tests across 12 spec files._
 
+> **Read this first.** Sections 1–6 record the first QA pass, before fixes. The blocker, major, minor and security
+> findings were then fixed, and §7 has the re-run: **93 passed, 0 failed**. Alerts are described without lake names
+> or alert codes, because they are unverified suspected changes. Run outputs (screenshots, PDFs, result files) are
+> generated locally by the suite and are not in the repository.
+
 The tests ran against an isolated copy of the database (`llw_e2e`), served by a separate API (:8011), web front end (:5174) and Martin tile server (:3011). The real `llw` database was only read with SELECTs.
 
 - **Result of the final full run:** 92 passed and 1 failed. The failure is a flaky timeout caused by machine load (load average about 10); the same test passes alone in 5.3 s.
 - **One deliberate expected-fail** documents a real bug (M1).
 - **Where the outputs are:**
-  - `artifacts/results-full.json` and `artifacts/html/`
-  - `screenshots/` (89 files)
-  - `artifacts/` also holds the downloaded PDFs and their extracted text.
+  - `artifacts/` (results, HTML report, downloaded PDFs) and `screenshots/`, both created by a local run and not committed.
 
 Anything marked *(inference)* is the tester's interpretation. Everything else comes from tests, the API or SQL.
 
@@ -123,7 +126,7 @@ Blockers:
 - **Likely cause:** `db/migrations/001_schema.sql:418-419`. The trigger takes the advisory lock, but under READ COMMITTED it then reads the latest hash from a snapshot taken before the lock, so concurrent inserts chain to the same predecessor *(inference)*.
 
 **B2. The zone, area and summary overstate how much of an alert is inside the lake.**
-- **Example:** ALR-2023-11-C01-0002 shows "Built · 5.24 ha · Inside governing". Only 4,355 m² is inside; its own `zone_areas` puts 44,400 m² in ADJACENT_OUTER.
+- **Example:** the top-ranked alert shows "Built · 5.24 ha · Inside governing". Only 4,355 m² is inside; its own `zone_areas` puts 44,400 m² in ADJACENT_OUTER.
 - **Scale:** 250 of 792 inside-governing alerts are less than 50 % inside, and 136 are less than 20 % inside.
 - **Code:** `llw/change/alerts.py:94-108` and the ranking.
 
@@ -160,7 +163,7 @@ Blockers:
 **M8. The model version isn't linked into alert provenance.** Only the CHANGE run is listed there (`alerts.py:212-219`).
 
 **M9. The summary's "first seen" contradicts the stored `first_seen` on 121 alerts.**
-- **Example:** ALR-2023-07-C01-0001 has a summary saying 2025-06-01 against a stored value of 2023-06-12.
+- **Example:** one alert has a summary saying 2025-06-01 against a stored value of 2023-06-12.
 - **Code:** `llw/change/alerts.py:103-108` *(inference)*.
 
 ### Minor
@@ -179,25 +182,25 @@ Blockers:
 13. The axe accessibility violations listed under PARTIAL.
 14. Alert polygons are pixel-speckled, which makes them hard to click.
 15. 41 alerts without stored chips fall back to an unrelated 2019 vs 2026 image pair.
-16. TG-C03-0083 has 108 alerts, so duplicate merging (FR-C8) looks weak *(inference)*.
+16. One asset has 108 alerts, so duplicate merging (FR-C8) looks weak *(inference)*.
 
 ## 4. Result quality
 
-The tester reviewed 12 alerts: the top 3, one of each type × state combination, and one from C04. The images are `screenshots/13-<code>-*.png`, and the data behind each is in `artifacts/quality-sample.jsonl`. The judgements below are from reading 10 m Sentinel-2 imagery *(inference)*.
+The tester reviewed 12 alerts: the top 3, one of each type × state combination, and one from C04. The judgements below are from reading 10 m Sentinel-2 imagery *(inference)*.
 
 | Alert | Type / state | Judgement |
 |---|---|---|
-| ALR-2023-11-C01-0002 (#1) | BUILT | Weak. 92 % of it is outside the boundary, the before/after images are from different seasons, and it was first seen at the start of the monitoring window, so the change is likely pre-existing. |
-| Lake A (#2), C02-0005 (#3) | BUILT | Inconclusive. Both are urban lakes with surroundings that were already built up. |
-| ALR-2024-11-C03-0001 | FILL | **Clearly supported.** New structures are visible. |
-| Lake B C01-0001 | BUILT | Inconclusive; there is cloud in the before image. |
-| C04-0001 | BUILT | Plausible, but the after image is hazy. |
-| C02-0008 | FILL | No visible fill. |
-| Lake C | WATER_LOSS | Contradicted: the lake is full in both images. |
-| C02-0001 | AGRI | The after image is only 32 % valid, it shows aquatic vegetation rather than cultivation, and there are 97 contradicting observations. |
-| C03-0004 | BUILT / TRANSIENT | False positive: "built-up" inside a lake full of water, yet still High and open. |
-| C01-0003 | AGRI / TRANSIENT | The change is V → V, i.e. no change. |
-| C01-0006 | WATER_LOSS / TRANSIENT | The lake is full in both images, yet the summary says "still present after wet-season refill". |
+| Alert 1 (top ranked) | BUILT | Weak. 92 % of it is outside the boundary, the before/after images are from different seasons, and it was first seen at the start of the monitoring window, so the change is likely pre-existing. |
+| Alerts 2 and 3 | BUILT | Inconclusive. Both are urban lakes with surroundings that were already built up. |
+| Alert 4 | FILL | **Clearly supported.** New structures are visible. |
+| Alert 5 | BUILT | Inconclusive; there is cloud in the before image. |
+| Alert 6 | BUILT | Plausible, but the after image is hazy. |
+| Alert 7 | FILL | No visible fill. |
+| Alert 8 | WATER_LOSS | Contradicted: the lake is full in both images. |
+| Alert 9 | AGRI | The after image is only 32 % valid, it shows aquatic vegetation rather than cultivation, and there are 97 contradicting observations. |
+| Alert 10 | BUILT / TRANSIENT | False positive: "built-up" inside a lake full of water, yet still High and open. |
+| Alert 11 | AGRI / TRANSIENT | The change is V → V, i.e. no change. |
+| Alert 12 | WATER_LOSS / TRANSIENT | The lake is full in both images, yet the summary says "still present after wet-season refill". |
 
 **Overall: about 2 of 12 are clearly supported, about 4 are inconclusive, and about 6 are unsupported or contradicted.**
 
@@ -260,7 +263,7 @@ LLW_ENV=dev LLW_DB_URL=postgresql+psycopg://llw:llw_dev_pw@localhost:5433/llw_e2
 # 4. Start Martin
 docker run -d --name llw_e2e_martin --network arvo_default -p 3011:3000 \
   -e DATABASE_URL=postgresql://llw:llw_dev_pw@db:5432/llw_e2e \
-  ghcr.io/maplibre/martin:latest --listen-addresses 0.0.0.0:3000
+  ghcr.io/maplibre/martin:2.1.0 --listen-addresses 0.0.0.0:3000
 
 # 5. Start the front end
 cd frontend && LLW_API_URL=http://127.0.0.1:8011 LLW_TILES_URL=http://127.0.0.1:3011 npx vite --port 5174 --strictPort
@@ -291,6 +294,4 @@ acknowledged legacy forks).
 - **How to re-run (changes to §6):** start the API with `LLW_JWT_SECRET=<any ≥ 32 chars>` and
   `LLW_LOGIN_USER_MAX_FAILURES=1000`, export the same secret as `LLW_E2E_JWT_SECRET` for the suite (the expired-token
   test signs with it), apply `db/migrations/006_integrity_security.sql` to `llw_e2e`, and start Martin with
-  `-e DATABASE_URL=postgresql://llw_tiles:llw_tiles_dev_pw@db:5432/llw_e2e -v $PWD/deploy/martin.yaml:/config/martin.yaml:ro ghcr.io/maplibre/martin:latest --config /config/martin.yaml`.
-- **New screenshots:** `01-new-tab-write-works`, `03-queue-load-more`, `03-queue-row-transient-flagged`,
-  `03-stale-filter-race-fixed`, `05-timeseries-first-seen-onchart`.
+  `-e DATABASE_URL=postgresql://llw_tiles:llw_tiles_dev_pw@db:5432/llw_e2e -v $PWD/deploy/martin.yaml:/config/martin.yaml:ro ghcr.io/maplibre/martin:2.1.0 --config /config/martin.yaml`.

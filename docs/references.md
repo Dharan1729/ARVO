@@ -9,7 +9,7 @@ Accessed 2026-11-06 unless stated. "Measured" = produced by scripts in `research
 - TGRAC Tank Information System MapServer — https://tgrac.telangana.gov.in/arcgis/rest/services/TIS_Folder/Tank_Information_System/MapServer (measured: `research/outputs/layers_summary.md`)
 - TGRAC Tank Information System Query MapServer — https://tgrac.telangana.gov.in/arcgis/rest/services/TIS_Folder/Tank_Information_System_Query/MapServer
 - TGIIC/TGRAC BaseLayers MapServer — https://tgrac.telangana.gov.in/arcgis/rest/services/TGIIC_Folder/BaseLayers/MapServer
-- HMDA Lakes portal — https://lakes.hmda.gov.in/ (measured: `research/outputs/hmda_lakes.csv`; documents served as scanned PDFs, e.g. `/hmdalake/{LakeID}_{Name}_CADASTRAL.pdf`)
+- HMDA Lakes portal — https://lakes.hmda.gov.in/ (parsed by `research/hmda_table.py`; the table is not redistributed; documents served as scanned PDFs, e.g. `/hmdalake/{LakeID}_{Name}_CADASTRAL.pdf`)
 - HMDA preliminary notification example (6th phase, outside ORR) — https://hmda.gov.in/wp-content/uploads/2020/07/Preliminary-Notification-of-Lakes-Outside-ORR-under-6th-Phase.pdf
 - Jal Dharohar / Waterbody Census Telangana KML (OpenCity mirror of India-WRIS data) — https://data.opencity.in/dataset/hyderabad-and-telangana-water-bodies-census-data (measured: `research/outputs/jaldharohar_summary.md`)
 - India-WRIS — https://indiawris.gov.in/ ; CWC description — https://cwc.gov.in/en/water-resources-information-system-wris

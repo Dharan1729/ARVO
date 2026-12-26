@@ -4,7 +4,7 @@ type: software
 title: "ARVO · Lake & Land Watch"
 abstract: >-
   Open-source satellite surveillance for urban lakes and government land. ARVO turns free
-  Sentinel-1/2 imagery into reviewable, auditable encroachment alerts: a public-registry
+  Sentinel-1/2 imagery into reviewable, auditable alerts of suspected change: a public-registry
   reconciler, an imagery and land-state segmentation pipeline, a change engine with
   persistence and monsoon-confirmation rules, and a case-management API and dashboard
   with a hash-chained audit trail.

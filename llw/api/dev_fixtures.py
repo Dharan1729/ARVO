@@ -421,13 +421,14 @@ def load(data_dir: Path | None = None, in_place_ok: bool = False) -> dict:
             dk = next(a[3] for a in ASSETS if a[0] == acode)
             alert_id = q("""INSERT INTO alert(alert_code, asset_id, governing_boundary_id, geom, area_m2, change_type, zone,
                                 severity_label, severity, confidence, monitoring_month, first_seen, provisional, summary,
-                                district_code, mandal_code, run_id)
+                                district_code, mandal_code, run_id, inside_m2)
                             VALUES (:code, :a, :gb, ST_Multi(ST_GeomFromText(:g, 4326)),
                                     ST_Area(ST_GeomFromText(:g, 4326)::geography), :ct, CAST(:z AS zone_class), :sl, :sev,
-                                    :conf, :m, :fs, :prov, :sum, :dc, :mc, :r) RETURNING alert_id""",
+                                    :conf, :m, :fs, :prov, :sum, :dc, :mc, :r, :ins) RETURNING alert_id""",
                             code=code, a=aid, gb=gov_ids[acode], g=g, ct=ctype, z=zone, sl=sl, sev=sev, conf=conf,
                             m=month, fs=fs, prov=prov, dc=DISTRICTS[dk][0],
                             mc="DEMO-M-" + next(a[4] for a in ASSETS if a[0] == acode)[-1], r=runs["CHANGE"],
+                            ins=round(geoms[patch].intersection(geoms[acode]["lake"]).area, 1),
                             sum=f"SYNTHETIC: {ctype.replace('_', ' ').lower()} ({fc}→{tc}) detected {zone.replace('_', ' ').lower()} "
                                 f"of {acode}, first seen {fs}, supported by {nsup} observation(s).").scalar()
             q("INSERT INTO alert_candidate(alert_id, candidate_id) VALUES (:a, :c)", a=alert_id, c=cand)

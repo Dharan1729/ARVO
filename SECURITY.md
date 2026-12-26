@@ -63,6 +63,6 @@ published on purpose and grant no access to anything real.
 
 ## Known limitations
 
-Open security-relevant findings from the QA pass, such as the audit-chain race and the fact that Martin vector
-tiles are authenticated but not jurisdiction-filtered, are tracked in [`e2e/REPORT.md`](e2e/REPORT.md) and the
-[roadmap](README.md#roadmap). You do not need to report those again, but details that make them worse are welcome.
+Known open items are tracked in the [roadmap](README.md#roadmap). The main one: vector tiles are authenticated and
+serve registry boundaries only, but are not jurisdiction-filtered. The audit-chain race found in QA is fixed by
+migration 006. You do not need to report those again, but details that make them worse are welcome.
